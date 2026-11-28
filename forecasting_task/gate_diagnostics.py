@@ -10,6 +10,12 @@ from forecasting_task.data_provider.context_novelty import gate_batch_inputs
 from forecasting_task.models.GroupText import TEXT_GROUPS
 
 
+def window_dates(dataset):
+    return dict(input_end_dates=[dataset.window_end_date(i) for i in range(len(dataset))],
+                target_dates=[[str(date) for date in dataset.row_dates[i+dataset.seq_len:i+dataset.seq_len+dataset.pred_len]]
+                              for i in range(len(dataset))])
+
+
 def write_gate_validation(loader, dataset, model, text_model, args, device, prepare_batch):
     """Keep validation order and real dataset dates; never inspect test windows."""
     from matplotlib.figure import Figure
@@ -25,6 +31,7 @@ def write_gate_validation(loader, dataset, model, text_model, args, device, prep
     horizon_squared = np.zeros(args.pred_len, dtype=np.float64)
     horizon_absolute = np.zeros(args.pred_len, dtype=np.float64)
     horizon_elements = 0
+    io = {'inputs':[], 'outputs':[], 'ground_truths':[]}
     with torch.no_grad():
         for batch in loader:
             x, text, x_mark, y_mark, decoder, target = prepare_batch(batch, device, args.pred_len, args.label_len)
@@ -33,6 +40,9 @@ def write_gate_validation(loader, dataset, model, text_model, args, device, prep
             film_output = model(x, x_mark, decoder, y_mark)
             output, detail = text_model(film_output, x[:, -1], text[:, -1],
                                         price_window=x, return_details=True, **metadata)
+            if getattr(args,'save_window_io',False):
+                for key,value in (('inputs',x),('outputs',output),('ground_truths',target)):
+                    io[key].append(value.detach().cpu())
             group_records = {}
             if getattr(args, 'text_family', None) in ('tlstm', 'last', 'memto_group', 'titans_linear_group', 'xtime_group', 'mean_price_grid'):
                 from forecasting_task.group_gate_diagnostics import records
@@ -124,4 +134,11 @@ def write_gate_validation(loader, dataset, model, text_model, args, device, prep
     if temporal_dates:
         from forecasting_task.gru_diagnostics import write_temporal_tables
         result.update(write_temporal_tables(root, temporal_dates, temporal_components))
+    if getattr(args,'save_window_io',False):
+        import os
+        payload = {key:torch.cat(values) for key,values in io.items()}
+        payload.update(window_dates(dataset))
+        temporary = root/'validation_io.pt.tmp'
+        torch.save(payload,temporary)
+        os.replace(temporary,root/'validation_io.pt')
     return result

@@ -1,5 +1,8 @@
 # FinTexTS
 
+The original full-validation mean-history ablation with fixed versus learned
+group coefficients is documented in [MEAN_UNIFORM.md](MEAN_UNIFORM.md).
+
 The optional 720-run MEMTO, linear Titans and xTime experiments are
 documented in [MEMORY_ABLATION.md](MEMORY_ABLATION.md).
 

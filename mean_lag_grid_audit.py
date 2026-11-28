@@ -124,7 +124,7 @@ def check_initialization(args, checkpoint, historical, dataset):
             raise ValueError('Saved FiLM, gate or head initialization differs from seeded replay')
         if args['experiment_initialization'] != state_fingerprint(text.core, exclude_prefixes=('gate.',)):
             raise ValueError('Saved text initialization differs from seeded replay')
-        if not all(torch.count_nonzero(param) == 0 for param in text.gate.parameters()):
+        if text.gate is not None and not all(torch.count_nonzero(param) == 0 for param in text.gate.parameters()):
             raise ValueError('Initial gate weights and bias must be zero')
         heads_sha = initial['heads_sha256']
         if historical:
@@ -174,6 +174,8 @@ def checked_run(destination, config, data, commit, ticker, seed, cache, *, histo
     price_width = 4 * len(config.get('price_gate_lags', (1, 5))) + 10
     expected_gate = dict(type='Linear', in_features=price_width, out_features=5,
                          parameters=5*(price_width+1), initialization='zeros')
+    if config.get('group_weight_condition') == 'uniform':
+        expected_gate = None
     if args.get('gate_structure') != expected_gate:
         raise ValueError('Price gate structure differs')
     initial = check_initialization(args, checkpoint, historical, metadata['datasets']['val'])
@@ -193,7 +195,8 @@ def compare_grid_runs(run, control):
     for key in ('film_sha256', 'heads_sha256'):
         if a['initialization'][key] != b['initialization'][key]:
             raise ValueError(f'Paired initialization differs: {key}')
-    if (left['args'].get('price_gate_lags', [1, 5]) == right['args'].get('price_gate_lags', [1, 5])
+    if (left['args'].get('group_weight_condition') == right['args'].get('group_weight_condition') == 'price_only'
+            and left['args'].get('price_gate_lags', [1, 5]) == right['args'].get('price_gate_lags', [1, 5])
             and a['initialization']['price_gate_sha256'] != b['initialization']['price_gate_sha256']):
         raise ValueError('Paired gate initialization differs at the same lags')
     common_epochs = min(len(a['orders']), len(b['orders']))

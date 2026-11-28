@@ -40,6 +40,8 @@ def _parse_used_col_prefixes(value):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="forecasting_task runner")
+    parser.add_argument("--save_window_io", action="store_true",
+                        help="Save selected-checkpoint normalized validation/test windows and dates")
     parser.add_argument("--task_name", default="short_term_forecast")
     parser.add_argument("--seq_len", type=int, default=64)
     parser.add_argument("--pred_len", type=int, default=3)
@@ -121,6 +123,10 @@ def parse_args(argv=None):
                         help='down sampling method, only support avg, max, conv')
     
     args = parser.parse_args(argv)
+    if not args.save_window_io:
+        del args.save_window_io
+    elif args.text_family != "mean_price_grid":
+        parser.error("--save_window_io requires mean_price_grid")
     if args.text_family == "mean_price_grid":
         from forecasting_task.models.GroupText import validate_price_lags
         try:
@@ -130,8 +136,12 @@ def parse_args(argv=None):
             parser.error(f"Invalid --price_gate_lags: {error}")
         if not (1 <= args.text_window <= args.seq_len or (args.seq_len, args.text_window) == (64, 80)):
             parser.error("--text_window must fit seq_len, or use 80 text rows with seq_len=64")
-        if args.group_weight_condition != "price_only" or args.family_hidden_size != 32:
-            parser.error("mean_price_grid uses price_only and the default family_hidden_size")
+        if args.family_hidden_size != 32:
+            parser.error("mean_price_grid uses the default family_hidden_size")
+        if args.group_weight_condition == "uniform":
+            args.group_coefficient_mode = "fixed_uniform"
+            args.price_gate_lags_role = "unused_uniform_compatibility"
+            args.fixed_group_coefficients = dict.fromkeys(TEXT_GROUPS,.2)
     else:
         if args.price_gate_lags is not None or args.text_window not in (5,20):
             parser.error("Custom text windows and price gate lags require mean_price_grid")
@@ -699,6 +709,10 @@ def main(argv=None):
                                           text_window=args.text_window, group_weight_condition=args.group_weight_condition)
                         if args.text_family == "mean_price_grid":
                             checkpoint["price_gate_lags"] = args.price_gate_lags
+                            if args.group_weight_condition == "uniform":
+                                checkpoint.update(group_coefficient_mode=args.group_coefficient_mode,
+                                    fixed_group_coefficients=args.fixed_group_coefficients,
+                                    price_gate_lags_role=args.price_gate_lags_role)
                             if hasattr(args, "extended_text_evidence"):
                                 checkpoint["extended_text_evidence"] = args.extended_text_evidence
                     if hasattr(args, "head_ablation_initialization"):
@@ -764,17 +778,18 @@ def main(argv=None):
             f"best_test_mae={best_test_mae:.6f}\n"
         )
     if best_test_inputs is not None and best_test_outputs is not None:
-        torch.save(
-            {
+        payload = {
                 "inputs": best_test_inputs,
                 "outputs": best_test_outputs,
                 "ground_truths": best_test_gts,
                 "inputs_inv": best_test_inputs_inv,
                 "outputs_inv": best_test_outputs_inv,
                 "ground_truths_inv": best_test_gts_inv,
-            },
-            os.path.join(args.logdir, "test_io.pt"),
-        )
+            }
+        if getattr(args, "save_window_io", False):
+            from forecasting_task.gate_diagnostics import window_dates
+            payload.update(window_dates(test_dataset))
+        torch.save(payload, os.path.join(args.logdir, "test_io.pt"))
     final_fusion_state = text_model.fusion_state()
     gate_diagnostics = None
     diagnostic_seconds = 0.0
@@ -850,6 +865,10 @@ def main(argv=None):
                            group_weight_condition=args.group_weight_condition)
             if args.text_family == "mean_price_grid":
                 summary["price_gate_lags"] = args.price_gate_lags
+                if args.group_weight_condition == "uniform":
+                    summary.update(group_coefficient_mode=args.group_coefficient_mode,
+                        fixed_group_coefficients=args.fixed_group_coefficients,
+                        price_gate_lags_role=args.price_gate_lags_role)
                 if hasattr(args, "extended_text_evidence"):
                     summary["extended_text_evidence"] = args.extended_text_evidence
         if hasattr(args, "head_ablation_initialization"):
