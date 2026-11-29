@@ -1691,3 +1691,8 @@ checkpoint и summary содержат отпечатки источника и 
 сохраняется в `diagnostics/mean_lag_extension/paired_runs.csv`, таблица в
 `diagnostics/mean_lag_extension/cells.csv`. Очередь обучает только mean60
 и mean80.
+
+# Mean: обучаемые постоянные веса групп
+
+Контроль constant против uniform и price_only, аудит исходных mean-контролей,
+очередь 150 + 5 и команды запуска: [MEAN_CONSTANT.md](MEAN_CONSTANT.md).

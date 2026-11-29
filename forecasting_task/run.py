@@ -78,7 +78,7 @@ def parse_args(argv=None):
     parser.add_argument("--family_hidden_size", type=int, choices=[8, 16, 32], default=32)
     parser.add_argument("--text_window", type=int, default=20)
     parser.add_argument("--price_gate_lags", default=None, help="Ordered comma-separated OHLC lags for mean_price_grid")
-    parser.add_argument("--group_weight_condition", choices=["price_only", "uniform"], default="price_only")
+    parser.add_argument("--group_weight_condition", choices=["price_only", "uniform", "learnable_constant"], default="price_only")
     parser.add_argument("--kd_beta", type=float, choices=[0., .5], default=0.)
     parser.add_argument("--memory_cache", default=None)
     parser.add_argument("--memory_progress", default=None)
@@ -142,6 +142,11 @@ def parse_args(argv=None):
             args.group_coefficient_mode = "fixed_uniform"
             args.price_gate_lags_role = "unused_uniform_compatibility"
             args.fixed_group_coefficients = dict.fromkeys(TEXT_GROUPS,.2)
+        elif args.group_weight_condition == "learnable_constant":
+            args.group_coefficient_mode = "learnable_constant"
+            args.price_gate_lags_role = "unused_constant_compatibility"
+            args.initial_group_logits = dict.fromkeys(TEXT_GROUPS,0.)
+            args.initial_constant_group_weights = dict.fromkeys(TEXT_GROUPS,.2)
     else:
         if args.price_gate_lags is not None or args.text_window not in (5,20):
             parser.error("Custom text windows and price gate lags require mean_price_grid")
@@ -258,6 +263,9 @@ def parse_args(argv=None):
                     parameters["kd_beta"] = args.kd_beta
                 if args.group_weight_condition == "uniform":
                     args.gate_structure = None
+                elif args.group_weight_condition == "learnable_constant":
+                    args.gate_structure = dict(type="ConstantGroupLogits", parameters=5,
+                                               initialization="zeros", input_features=0)
             else:
                 args.temporal_pool_structure = temporal_structure(args.text_temporal_pool, args.pred_len, **parameters)
             args.text_model_config.update(text_temporal_pool=args.text_temporal_pool,
@@ -713,6 +721,12 @@ def main(argv=None):
                                 checkpoint.update(group_coefficient_mode=args.group_coefficient_mode,
                                     fixed_group_coefficients=args.fixed_group_coefficients,
                                     price_gate_lags_role=args.price_gate_lags_role)
+                            elif args.group_weight_condition == "learnable_constant":
+                                checkpoint.update(group_coefficient_mode=args.group_coefficient_mode,
+                                    initial_group_logits=args.initial_group_logits,
+                                    initial_constant_group_weights=args.initial_constant_group_weights,
+                                    group_logits=record["group_logits"], group_weights=record["group_weights"],
+                                    price_gate_lags_role=args.price_gate_lags_role)
                             if hasattr(args, "extended_text_evidence"):
                                 checkpoint["extended_text_evidence"] = args.extended_text_evidence
                     if hasattr(args, "head_ablation_initialization"):
@@ -868,6 +882,15 @@ def main(argv=None):
                 if args.group_weight_condition == "uniform":
                     summary.update(group_coefficient_mode=args.group_coefficient_mode,
                         fixed_group_coefficients=args.fixed_group_coefficients,
+                        price_gate_lags_role=args.price_gate_lags_role)
+                elif args.group_weight_condition == "learnable_constant":
+                    summary.update(group_coefficient_mode=args.group_coefficient_mode,
+                        initial_group_logits=args.initial_group_logits,
+                        initial_constant_group_weights=args.initial_constant_group_weights,
+                        best_group_logits=checkpoint["metrics"]["group_logits"],
+                        best_group_weights=checkpoint["metrics"]["group_weights"],
+                        final_group_logits=final_fusion_state["group_logits"],
+                        final_group_weights=final_fusion_state["group_weights"],
                         price_gate_lags_role=args.price_gate_lags_role)
                 if hasattr(args, "extended_text_evidence"):
                     summary["extended_text_evidence"] = args.extended_text_evidence

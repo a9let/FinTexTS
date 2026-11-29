@@ -176,6 +176,8 @@ def checked_run(destination, config, data, commit, ticker, seed, cache, *, histo
                          parameters=5*(price_width+1), initialization='zeros')
     if config.get('group_weight_condition') == 'uniform':
         expected_gate = None
+    elif config.get('group_weight_condition') == 'learnable_constant':
+        expected_gate = dict(type='ConstantGroupLogits', parameters=5, initialization='zeros', input_features=0)
     if args.get('gate_structure') != expected_gate:
         raise ValueError('Price gate structure differs')
     initial = check_initialization(args, checkpoint, historical, metadata['datasets']['val'])

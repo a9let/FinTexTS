@@ -14,10 +14,21 @@ MEAN_GRID = 'mean_price_grid'
 SOURCES = {'han': '6a62808', 'huang': 'e642a6d', 'tlstm': 'Baytas KDD2017 section 3.1.2'}
 
 
+class ConstantGroupLogits(nn.Module):
+    """One model-wide logit per group; no price-dependent parameters."""
+
+    def __init__(self):
+        super().__init__()
+        self.b = nn.Parameter(torch.zeros(len(TEXT_GROUPS)))
+
+    def forward(self, features):
+        return self.b.unsqueeze(0).expand(features.shape[0], -1)
+
+
 def experiment_structure(family, hidden, window, weights, pred_len=3, kd_beta=0., price_gate_lags=DEFAULT_PRICE_LAGS):
     if family == MEAN_GRID:
-        if type(window) is not int or window < 1 or hidden != 32 or weights not in ('price_only','uniform') or kd_beta:
-            raise ValueError('Mean price grid expects a positive window and price_only or uniform weighting')
+        if type(window) is not int or window < 1 or hidden != 32 or weights not in ('price_only','uniform','learnable_constant') or kd_beta:
+            raise ValueError('Mean price grid expects a positive window and price_only, uniform or learnable_constant weighting')
         return {'mode': MODE, 'family': family, 'hidden': hidden, 'window': window, 'group_weights': weights,
                 'price_gate_lags': list(validate_price_lags(price_gate_lags)),
                 'head_structure': [{'type': 'Linear', 'in_features': 384, 'out_features': pred_len}]}
@@ -83,6 +94,8 @@ class GroupGateExperiment(nn.Module):
         # Drop the gate only after all initializations; paired common modules match.
         if self.weights_mode == 'uniform':
             self.core.gate = None
+        elif self.weights_mode == 'learnable_constant':
+            self.core.gate = ConstantGroupLogits()
 
     @property
     def group_mlps(self):
@@ -104,6 +117,9 @@ class GroupGateExperiment(nn.Module):
                  'text_window': self.window, 'group_weight_condition': self.weights_mode}
         if self.weights_mode == 'uniform':
             state['fixed_group_coefficients'] = dict.fromkeys(TEXT_GROUPS,.2)
+        elif self.weights_mode == 'learnable_constant':
+            state.update(group_logits=dict(zip(TEXT_GROUPS,self.gate.b.detach().cpu().tolist())),
+                         group_weights=dict(zip(TEXT_GROUPS,self.gate.b.softmax(0).detach().cpu().tolist())))
         if self.family == MEAN_GRID:
             state['price_gate_lags'] = list(self.core.price_gate_lags)
         return state
@@ -122,10 +138,16 @@ class GroupGateExperiment(nn.Module):
                 raise ValueError('Mean pooling requires aligned input windows covering W rows')
             text = text_window[:, -self.window:].float()
             present = text.abs().sum(-1) >= 1e-6
+            if self.weights_mode == 'learnable_constant':
+                # The legacy core retains its validation/algebra, but no price value
+                # or availability feature is supplied to the constant gate.
+                kwargs.update(price_window=torch.zeros_like(price_window))
             result = self.core(price_output, last_price, masked_group_mean(text, present),
                                group_present=present.any(1), **kwargs)
             if return_details:
                 prediction, detail = result
+                if self.weights_mode == 'learnable_constant':
+                    detail['group_logits'] = self.gate.b.unsqueeze(0).expand(len(price_output), -1)
                 return prediction, {**detail, 'mean_present': present}
             return result
         if self.family in FAMILIES:

@@ -22,13 +22,18 @@ def record(path,value):
     shared.record_file(path,(json.dumps(value,indent=2,ensure_ascii=False,allow_nan=False)+'\n').encode())
 
 
-def verify_io(destination):
+def verify_io(destination, *, condition='uniform', write_digest=True):
     from forecasting_task.window_evidence import check_saved_test_windows
     output = destination/'output'
     saved = torch.load(output/'best_checkpoint.pt',map_location='cpu',weights_only=True)
     summary = json.loads((output/'summary.json').read_text())
-    if saved['args']['group_weight_condition']!='uniform' or any('gate.' in key for key in saved['text_model_state_dict']):
+    gates = {key:value for key,value in saved['text_model_state_dict'].items() if 'gate.' in key}
+    if saved['args']['group_weight_condition']!=condition:
+        raise ValueError('Unexpected group weight condition')
+    if condition=='uniform' and gates:
         raise ValueError('Uniform checkpoint has an unexpected trained gate')
+    if condition=='learnable_constant' and (set(gates)!={'core.gate.b'} or gates['core.gate.b'].shape!=(5,)):
+        raise ValueError('Constant checkpoint must contain only five group logits')
     hashes = {}
     for split,name in (('val','validation_io.pt'),('test','test_io.pt')):
         path = output/name
@@ -51,7 +56,12 @@ def verify_io(destination):
         if split=='test' and not np.isclose(mae,summary['best_test_mae'],rtol=1e-5,atol=1e-7):
             raise ValueError('Test MAE replay differs')
         hashes[name] = shared.file_hash(path)
-    record(destination/'window_io_digest.json',hashes)
+    if write_digest:
+        record(destination/'window_io_digest.json',hashes)
+    elif (destination/'window_io_digest.json').exists():
+        if json.loads((destination/'window_io_digest.json').read_text())!=hashes:
+            raise ValueError('Saved window IO digest differs')
+    return hashes
 
 
 def preserve_incomplete(destination,results,archive):

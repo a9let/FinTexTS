@@ -90,6 +90,8 @@ def write_gate_validation(loader, dataset, model, text_model, args, device, prep
                               "pair_available_used": int(detail["pair_available_used"][sample, group_index]),
                               "weight": float(detail["weights"][sample, group_index])}
                     record.update(group_records.get((index, group), {}))
+                    if "group_logits" in detail:
+                        record['constant_logit'] = float(detail['group_logits'][sample, group_index])
                     if getattr(args, 'text_family', None) is not None:
                         record.update(text_family=args.text_family, group_weight_condition=args.group_weight_condition)
                     for horizon in range(args.pred_len):
