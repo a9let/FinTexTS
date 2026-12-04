@@ -27,6 +27,8 @@ from forecasting_task.models.GroupGateExperiment import experiment_structure
 DATA = Path('/auto/datasets/kondyurin/FinTexTS/minilm_reproduction_v1/fintexts')
 RESULTS = Path('/auto/datasets/kondyurin/FinTexTS/runs/context_price_han_head_ablation_10_v1')
 TICKERS = ('AAPL', 'ABBV', 'ABT', 'ACN', 'ADBE', 'ADI', 'AMAT', 'AMD', 'AMGN', 'AMZN')
+from fintexts_cohort import configured
+TICKERS = configured(TICKERS)
 SEEDS = (7, 17, 27)
 SETTINGS = {'model_type': 'FiLM', 'seq_len': 64, 'label_len': 16, 'pred_len': 3, 'batch_size': 32,
             'text_num_layers': 1, 'text_hidden_size': 64, 'text_weight': .1, 'lr': .001,

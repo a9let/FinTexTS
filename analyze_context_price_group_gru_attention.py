@@ -276,7 +276,7 @@ def aggregate(rows):
                                  **{m: mean_available([r[m] for r in group], 3) if comparable else None for m in METRICS}})
         for seed in SEEDS:
             group = [r for r in cohort if r['seed'] == seed]
-            comparable = len(group) == 10 and all(r['comparable'] for r in group)
+            comparable = len(group) == len(TICKERS) and all(r['comparable'] for r in group)
             by_seed.append({'variant': variant, 'seed': seed, 'comparable_runs': sum(r['comparable'] for r in group),
                             **{m: mean_available([r[m] for r in group], 10) if comparable else None for m in METRICS}})
         for metric in METRICS:
@@ -331,7 +331,7 @@ def inventory(results_root, baseline_root):
     for mode in VARIANTS[:2]:
         paths = list(roots[mode].glob('*/seed*/output/best_checkpoint.pt'))
         keys = {(p.parents[2].name, p.parents[1].name) for p in paths}
-        if len(paths) != 30 or keys != {(t, f'seed{s}') for t, s in expected}:
+        if len(paths) != len(TICKERS)*len(SEEDS) or keys != {(t, f'seed{s}') for t, s in expected}:
             raise ValueError(f'{roots[mode]}: expected exactly 30 unique ticker/seed checkpoints')
         for path in paths:
             stat = path.stat()

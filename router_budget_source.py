@@ -41,15 +41,15 @@ def verify_manifest(source):
     if audit.get('base_sha')!=BASE_SHA or audit.get('actual_dataset_sha256')!=BASE_DATASET_SHA256:
         raise ValueError('Missing or incompatible original data audit')
     records = audit.get('records',[])
-    if len(records)!=10 or {row['ticker'] for row in records}!=set(TICKERS):
-        raise ValueError('Original data audit must identify all ten tickers')
+    if len(records)!=len(TICKERS) or {row['ticker'] for row in records}!=set(TICKERS):
+        raise ValueError(f'Original data audit must identify all {len(TICKERS)} configured tickers')
     expected = {(kind,cell,ticker,seed) for kind,cells in
                 (('experts',CONFIGS),('controls',{'matched_baseline':None}))
                 for cell in cells for ticker in TICKERS for seed in SEEDS}
     tasks = manifest.get('tasks',[])
     keys = [(t['kind'],t['cell'],t['ticker'],t['seed']) for t in tasks]
-    if len(keys)!=480 or len(set(keys))!=480 or set(keys)!=expected:
-        raise ValueError('Manifest must bind exactly 450 experts and 30 baselines')
+    if len(keys)!=16*len(TICKERS)*len(SEEDS) or len(set(keys))!=16*len(TICKERS)*len(SEEDS) or set(keys)!=expected:
+        raise ValueError(f'Manifest must bind exactly {15*len(TICKERS)*len(SEEDS)} experts and {len(TICKERS)*len(SEEDS)} baselines')
     for row in records:
         if row.get('current_policy_verification')!='full':
             raise ValueError(f'{row["ticker"]}: original current-data policy is unverified')
@@ -126,13 +126,16 @@ def check_cache(source,manifest,cache,seed,test=False):
     expected_source = dict(manifest_sha256=file_hash(source/'expert_manifest.json'),
         checkpoints={t['checkpoint']:t['checkpoint_sha256'] for t in tasks},
         split='test' if test else 'val',backbone='FiLM',seed=seed)
+    from fintexts_cohort import binding
+    if binding() is not None:
+        expected_source.update(cohort=binding(),expert_order=list(CONFIGS))
     if cache['source']!=expected_source or list(cache['source']['checkpoints'])!=list(expected_source['checkpoints']):
         raise ValueError('Cache seed/backbone/source/checkpoint order differs')
     ordered = list(dict.fromkeys(t['cell'] for t in tasks if t['kind']=='experts'))
     if ordered!=list(CONFIGS) or cache['schema']!=SCHEMA or cache['eps']!=EPS:
         raise ValueError('Expert or feature order is unverified/incompatible')
-    if set(cache['ticker'].tolist())!=set(range(10)):
-        raise ValueError('Cache must contain exactly the ten source tickers')
+    if set(cache['ticker'].tolist())!=set(range(len(TICKERS))):
+        raise ValueError('Cache must contain exactly the configured source tickers')
     offset = 0
     for ticker_id,ticker in enumerate(TICKERS):
         indices = torch.where(cache['ticker']==ticker_id)[0]

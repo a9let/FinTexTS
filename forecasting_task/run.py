@@ -40,7 +40,7 @@ def _parse_used_col_prefixes(value):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="forecasting_task runner")
-    parser.add_argument("--selection_protocol", choices=["original", "temporally_separated"], default="original")
+    parser.add_argument("--selection_protocol", choices=["original", "temporally_separated", "full_validation_control"], default="original")
     parser.add_argument("--matched_original_baseline", action="store_true")
     parser.add_argument("--protocol_resume", action="store_true")
     parser.add_argument("--save_epochs", type=int, nargs="*", default=[])
@@ -125,10 +125,13 @@ def parse_args(argv=None):
                         help='down sampling method, only support avg, max, conv')
     
     args = parser.parse_args(argv)
-    if args.selection_protocol == "temporally_separated":
+    if args.selection_protocol in ("temporally_separated", "full_validation_control"):
         from forecasting_task.mean_router_protocol import BASE_SHA, PERIODS
         args.protocol_base_sha = BASE_SHA
-        args.expert_selection_period = list(PERIODS["expert_selection"])
+        args.expert_selection_period = (list(PERIODS["expert_selection"]) if args.selection_protocol=="temporally_separated"
+                                        else ["2022-01-01","2023-01-01"])
+        if args.selection_protocol=="full_validation_control" and not args.matched_original_baseline:
+            parser.error("full_validation_control is reserved for the historical joint-head baseline")
         args.test_previously_inspected = True
         if args.text_family != "mean_price_grid":
             parser.error("temporally_separated requires the mean_price_grid configuration")
@@ -560,7 +563,7 @@ def main(argv=None):
     optimizer = torch.optim.Adam(
         list(model.parameters()) + list(text_model.parameters()), lr=args.lr
     )
-    if args.selection_protocol == "temporally_separated":
+    if args.selection_protocol in ("temporally_separated", "full_validation_control"):
         from forecasting_task.mean_router_protocol import train_selected
         import sys
         return train_selected(sys.modules[__name__], args, model, text_model, optimizer,

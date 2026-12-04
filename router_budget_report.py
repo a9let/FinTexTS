@@ -81,7 +81,7 @@ def choose(args,audit,manifest):
         caches[seed] = cache
         val = subset(cache,*PERIODS['router_validation'])
         errors = (val['predictions']-val['targets'][:,None]).square().mean((2,3))
-        per_ticker = torch.stack([errors[val['ticker']==i].mean(0) for i in range(10)])
+        per_ticker = torch.stack([errors[val['ticker']==i].mean(0) for i in range(len(source.TICKERS))])
         fixed = dict(global_expert=int(per_ticker.mean(0).argmin()),per_ticker=per_ticker.argmin(1).tolist())
         if old_selection['fixed_experts'][str(seed)]!=fixed:
             raise ValueError('Replayed per-seed fixed choices differ from old selection.json')
@@ -135,7 +135,7 @@ def practical_counts(differences,controls,atol,rtol):
 def bootstrap(paired,block,resamples=5000,seed=7):
     # Average seeds in each ticker/date, then resample common date blocks jointly.
     dates = sorted({key[1] for key in paired})
-    matrix = np.full((10,len(dates)),np.nan)
+    matrix = np.full((len(source.TICKERS),len(dates)),np.nan)
     for i,ticker in enumerate(source.TICKERS):
         for j,date in enumerate(dates):
             values = paired.get((ticker,date))
@@ -318,7 +318,7 @@ def aggregate(rows):
             item = dict(method=method,seed=seed)
             for period in periods:
                 selected = [r for r in rows if r['method']==method and r['seed']==seed and r['period']==period]
-                if len(selected)!=10 or any(r['mse'] is None for r in selected):
+                if len(selected)!=len(source.TICKERS) or any(r['mse'] is None for r in selected):
                     raise ValueError('All ten stocks are required for each seed/overall period')
                 for metric in ('mse','mae'):
                     item[period+'_'+metric] = float(np.mean([r[metric] for r in selected]))
@@ -420,12 +420,12 @@ def write_report(root,summary,metadata,counts,intervals,args,audit,seed_rows,per
             for quarter in ('2023Q1','2023Q2','2023Q3','2023Q4'):
                 left = [r['mse'] for r in period_rows if r['method']==method and r['period']==quarter and r['mse'] is not None]
                 right = [r['mse'] for r in period_rows if r['method']==control and r['period']==quarter and r['mse'] is not None]
-                if len(left)==len(right)==30:
+                if len(left)==len(right)==len(source.TICKERS)*len(source.SEEDS):
                     quarter_a.append(np.mean(left))
                     quarter_b.append(np.mean(right))
             qa,qb = np.asarray(quarter_a),np.asarray(quarter_b)
             quarters = practical_counts(qa-qb,qb,args.tie_atol,args.tie_rtol)
-            stable = (tally['wins']==10 and seed_counts['wins']==3 and quarters['wins']==len(qa) and len(qa)>0)
+            stable = (tally['wins']==len(source.TICKERS) and seed_counts['wins']==3 and quarters['wins']==len(qa) and len(qa)>0)
             lines.append(f'  По seed побед/поражений/ничьих {seed_counts["wins"]}/{seed_counts["losses"]}/{seed_counts["ties"]}; '
                          f'по полным кварталам {quarters["wins"]}/{quarters["losses"]}/{quarters["ties"]}. '
                          + ('Снижение однонаправленно по этим разрезам.' if stable else

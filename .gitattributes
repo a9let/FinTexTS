@@ -1,0 +1,5 @@
+# Keep the pinned full-protocol vendor snapshot byte-for-byte, including old spaces.
+scale100/sources/full/** -text whitespace=-blank-at-eol,-blank-at-eof
+/run_scale100.sh text eol=lf
+/server_scale100.sh text eol=lf
+/deploy_scale100_astra.sh text eol=lf

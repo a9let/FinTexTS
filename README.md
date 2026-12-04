@@ -1,5 +1,8 @@
 # FinTexTS
 
+Поставка mean/router на официальные 100 акций, два отдельных протокола,
+аудит reuse, архив и команды локально → astra: [SCALE100.md](SCALE100.md).
+
 The cache-only nine-fit router budget check is described in
 [ROUTER_BUDGET.md](ROUTER_BUDGET.md).
 

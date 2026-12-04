@@ -17,6 +17,8 @@ DEFAULT_RESULTS = RUNS / "context_price_only_10_v1"
 DEFAULT_REFERENCE = RUNS / "context_novelty_100_v1"
 DEFAULT_BASELINE = RUNS / "film_compare_50ep_v1"
 TICKERS = tuple("AAPL ABBV ABT ACN ADBE ADI AMAT AMD AMGN AMZN".split())
+from fintexts_cohort import configured
+TICKERS = configured(TICKERS)
 SEEDS = (7, 17, 27)
 VARIANTS = ("context_price_only", "context_no_novelty", "original_baseline")
 METRICS = ("val_mse", "test_mse", "test_mae")
@@ -61,7 +63,7 @@ def aggregate(rows):
     per_ticker, by_seed, across, paired, wins = [], [], [], [], []
     for variant in VARIANTS:
         cohort = [row for row in rows if row["variant"] == variant]
-        if len(cohort) != 30 or {(r["ticker"], r["seed"]) for r in cohort} != set(itertools.product(TICKERS, SEEDS)):
+        if len(cohort) != len(TICKERS)*len(SEEDS) or {(r["ticker"], r["seed"]) for r in cohort} != set(itertools.product(TICKERS, SEEDS)):
             raise ValueError(f"Incomplete/duplicate cohort for {variant}")
         for ticker in TICKERS:
             group = [r for r in cohort if r["ticker"] == ticker]

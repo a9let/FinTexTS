@@ -151,13 +151,23 @@ def restore_rng(state, generator):
 def train_selected(runner, args, model, text, optimizer, datasets, loaders, generator, device):
     """Reuse _run_epoch and the exact original train loader; evaluate Q1 alone."""
     root = Path(args.logdir)
+    protocol = getattr(args,'selection_protocol',PROTOCOL)
     proof = evidence(datasets)
+    if protocol=='full_validation_control':
+        proof = {**proof,'protocol':'full_validation_control'}
     groups, _ = assignments(datasets['val'])
-    selection = DataLoader(Subset(datasets['val'], groups['expert_selection']),
+    selection_indices = groups['expert_selection'] if protocol==PROTOCOL else list(range(len(datasets['val'])))
+    selection = DataLoader(Subset(datasets['val'], selection_indices),
                            batch_size=args.batch_size, shuffle=False)
     if not len(loaders['train']):
         raise ValueError('Original TRAIN has no complete batch; preserve its policy and inspect the data')
     signature = dict(args=vars(args).copy(), evidence=proof)
+    # Resume changes the invocation flag, not the persisted reconstruction config.
+    import yaml
+    persisted_args = (yaml.safe_load((root/'args.yaml').read_text(encoding='utf-8'))
+                      if (root/'args.yaml').exists() else vars(args).copy())
+    if not isinstance(persisted_args,dict) or 'model_type' not in persisted_args:
+        persisted_args = vars(args).copy()
     for key in ('protocol_resume', 'logdir'):
         signature['args'].pop(key, None)
     last_path = root/'last_checkpoint.pt'
@@ -197,7 +207,7 @@ def train_selected(runner, args, model, text, optimizer, datasets, loaders, gene
             best, patience = val_mse, 0
         else:
             patience += 1
-        state = dict(signature=signature, args=vars(args).copy(), epoch=epoch,
+        state = dict(signature=signature, args=persisted_args, epoch=epoch,
                      model_state_dict=copy.deepcopy(model.state_dict()),
                      text_model_state_dict=copy.deepcopy(text.state_dict()),
                      optimizer_state_dict=optimizer.state_dict(), scheduler_state_dict=None,
@@ -213,10 +223,12 @@ def train_selected(runner, args, model, text, optimizer, datasets, loaders, gene
             atomic_save(root/f'epoch{epoch}.pt', state)
         (root/'history.jsonl.tmp').write_text(''.join(json.dumps(row)+'\n' for row in history), encoding='utf-8')
         os.replace(root/'history.jsonl.tmp', root/'history.jsonl')
-        print(f'Q1 epoch={epoch} train={train_mse:.8f} selection={val_mse:.8f} patience={patience}', flush=True)
+        label='Q1' if protocol==PROTOCOL else 'Full2022'
+        print(f'{label} epoch={epoch} train={train_mse:.8f} selection={val_mse:.8f} patience={patience}', flush=True)
     best_state = torch.load(root/'best_checkpoint.pt', map_location='cpu', weights_only=False)
-    summary = dict(protocol=PROTOCOL, selection_policy=PERIODS['expert_selection'], scheduler=None,
-                   args=vars(args), evidence=proof, best_epoch=best_state['epoch'], epochs_completed=len(history),
+    summary = dict(protocol=protocol, selection_policy=(PERIODS['expert_selection'] if protocol==PROTOCOL
+                   else ('2022-01-01','2023-01-01')), scheduler=None,
+                   args=persisted_args, evidence=proof, best_epoch=best_state['epoch'], epochs_completed=len(history),
                    expert_selection_mse=best_state['best_mse'], test_previously_inspected=True,
                    seconds=sum(row['seconds'] for row in history),
                    estimated_checkpoint_bytes=(root/'last_checkpoint.pt').stat().st_size,

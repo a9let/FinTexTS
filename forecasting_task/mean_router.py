@@ -75,6 +75,9 @@ def tensor_hash(tensor):
 def cache_hashes(cache):
     result = {key:tensor_hash(cache[key]) for key in
               ('predictions','targets','features','ticker','components','baseline','group_weights','masks')}
+    for optional in ('inputs','persistence'):
+        if optional in cache:
+            result[optional] = tensor_hash(cache[optional])
     result['metadata'] = hashlib.sha256(json.dumps(
         {key:cache[key] for key in ('dates','target_dates','source','schema','eps')},
         sort_keys=True).encode()).hexdigest()
@@ -133,6 +136,18 @@ def full_batch_step(model, optimizer, train, mean, scale, generator, batch_size,
         loss.backward()
     (regularization*model.penalty()).backward()
     optimizer.step()
+
+
+def optimization_fingerprint(model,optimizer,generator):
+    digest=hashlib.sha256()
+    for name,value in sorted(model.state_dict().items()):
+        digest.update(name.encode()); digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+    for index,state in sorted(optimizer.state_dict()['state'].items()):
+        for key,value in sorted(state.items()):
+            digest.update(f'{index}:{key}'.encode())
+            digest.update(value.detach().cpu().contiguous().numpy().tobytes() if torch.is_tensor(value) else str(value).encode())
+    digest.update(generator.get_state().numpy().tobytes())
+    return digest.hexdigest()
 
 
 def fit_router(cache, root, mode, seed, *, lr=.001, epochs=200, patience=20, batch_size=128,
@@ -226,8 +241,11 @@ def fit_router(cache, root, mode, seed, *, lr=.001, epochs=200, patience=20, bat
                                          train['targets'], train['ticker']).item()
         improved = mse < best
         best, wait = (mse, 0) if improved else (best, wait+1)
+        from fintexts_cohort import binding
+        trajectory = ({'step_state_sha256':optimization_fingerprint(model,optimizer,generator)}
+                      if binding() is not None else {})
         history.append(dict(epoch=epoch, optimizer_steps=optimizer_steps,
-                            router_train_mse=train_mse, router_validation_mse=mse))
+                            router_train_mse=train_mse, router_validation_mse=mse, **trajectory))
         state = dict(signature=signature, epoch=epoch, best=best, wait=wait, history=history,
                      model=copy.deepcopy(model.state_dict()), optimizer=optimizer.state_dict(),
                      generator=generator.get_state(), rng=capture_rng(generator),

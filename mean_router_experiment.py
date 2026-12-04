@@ -242,10 +242,13 @@ def create_cache(args,seed,*,test=False):
     records = [r for r in manifest['tasks'] if r['seed']==seed]
     expected = {(kind,cell,ticker) for kind, configs in (('experts',CONFIGS),('controls',{'matched_baseline':None}))
                 for cell in configs for ticker in shared.TICKERS}
-    if {(r['kind'],r['cell'],r['ticker']) for r in records} != expected or len(records)!=160:
-        raise ValueError('Expected 150 exact experts and ten controls per seed, without duplicates')
+    if {(r['kind'],r['cell'],r['ticker']) for r in records} != expected or len(records)!=16*len(shared.TICKERS):
+        raise ValueError(f'Expected {15*len(shared.TICKERS)} exact experts and {len(shared.TICKERS)} controls per seed, without duplicates')
     source = dict(manifest_sha256=file_hash(manifest_path(args)), checkpoints={r['checkpoint']:r['checkpoint_sha256'] for r in records},
                   split='test' if test else 'val', backbone=args.backbone, seed=seed)
+    from fintexts_cohort import binding
+    if binding() is not None:
+        source.update(cohort=binding(),expert_order=list(CONFIGS))
     path = cache_path(args,seed,test)
     if path.exists():
         cache = validate_cache(torch.load(path,weights_only=True))
@@ -256,11 +259,15 @@ def create_cache(args,seed,*,test=False):
                 raise ValueError('Cached expert changed')
         return cache
     parts = {key:[] for key in ('predictions','targets','features','ticker','components','baseline')}
+    if binding() is not None:
+        parts.update(inputs=[],persistence=[])
     dates, target_dates, group_weights, masks = [], [], [], []
     for ticker_id,ticker in enumerate(shared.TICKERS):
         predictions, components, baseline = [], [], None
         reference = None
         for cell in (*CONFIGS,'matched_baseline'):
+            if binding() is not None:
+                print(f'CACHE split={"test" if test else "val"} ticker={ticker} expert={cell}',flush=True)
             task = next(r for r in records if r['ticker']==ticker and r['cell']==cell)
             model,text,config,ds = load_expert(task,args.data)
             split = ds['test' if test else 'val']
@@ -308,6 +315,9 @@ def create_cache(args,seed,*,test=False):
         parts['predictions'].append(torch.stack(predictions,1))
         parts['components'].append(torch.stack(components,1))
         parts['targets'].append(reference[1])
+        if 'inputs' in parts:
+            parts['inputs'].append(reference[0])
+            parts['persistence'].append(reference[0][:,-1:].expand(-1,3,-1).clone())
         parts['features'].append(torch.cat(batch_features))
         parts['baseline'].append(baseline)
         parts['ticker'].append(torch.full((len(split),),ticker_id,dtype=torch.long))
@@ -368,7 +378,7 @@ def report(args):
         models = router_models(args,seed,cache)
         q4 = subset(cache,*PERIODS['router_validation'])
         errors = (q4['predictions']-q4['targets'][:,None]).square().mean((2,3))
-        by_ticker = torch.stack([errors[q4['ticker']==i].mean(0) for i in range(10)])
+        by_ticker = torch.stack([errors[q4['ticker']==i].mean(0) for i in range(len(shared.TICKERS))])
         choices[seed] = dict(global_expert=int(by_ticker.mean(0).argmin()),
                              per_ticker=by_ticker.argmin(1), models=models)
     destination.mkdir(parents=True,exist_ok=False)
@@ -496,8 +506,8 @@ def cli():
                               router_tasks=[dict(backbone=args.backbone,mode=mode,seed=seed,
                                   output=str(args.output/'router'/mode/f'seed{seed}'))
                                   for seed,mode in itertools.product(shared.SEEDS,MODES)],
-                              counts=dict(experts=450,controls=30,router=9,total=489),
-                              all_backbones=dict(experts=5400,controls=360,router=108),
+                              counts=dict(experts=15*len(grid.PAIRS),controls=len(grid.PAIRS),router=9,total=16*len(grid.PAIRS)+9),
+                              all_backbones=dict(experts=len(BACKBONES)*15*len(grid.PAIRS),controls=len(BACKBONES)*len(grid.PAIRS),router=len(BACKBONES)*9),
                               missing=[t for t in tasks if not (Path(t['output'])/'completed.json').exists()]),indent=2))
         return
     if args.router_epochs<1 or args.router_patience<1 or args.router_batch_size<1 or args.router_lr<=0:
@@ -539,7 +549,7 @@ def cli():
                 FiLM.device = torch.device('cpu')
                 report(args)
         if args.stage=='queue':
-            print('ALL 489 FITS COMPLETED: experts=450 controls=30 router=9',flush=True)
+            print(f'ALL {16*len(grid.PAIRS)+9} FITS COMPLETED: experts={15*len(grid.PAIRS)} controls={len(grid.PAIRS)} router=9',flush=True)
 
 
 if __name__=='__main__':
