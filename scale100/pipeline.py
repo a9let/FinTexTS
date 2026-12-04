@@ -29,6 +29,10 @@ def request(args,**kw):
                 implementation_sha=args.sha,roots=c.old_roots(args.legacy_runs),resume=args.resume,**kw)
 
 
+def planned(args):
+    return c.tasks(args.output,args.names,getattr(args,'scope','all'))
+
+
 def state_path(args,task):
     return args.output/'state'/(task['id'].replace('/','__')+'.json')
 
@@ -52,7 +56,7 @@ def confirmed(row):
 
 
 def counts(args):
-    states=rows(args); total=len(c.tasks(args.output,args.names))
+    states=rows(args); total=len(planned(args))
     tally=collections.Counter(r['state'] for r in states.values())
     reused=sum(r.get('state')=='reusable' and r.get('source_output')!=r.get('output') for r in states.values() if r['series']!='router')
     done=tally['reusable']-reused
@@ -75,19 +79,19 @@ def audit(args):
     ensure_inventory(args)
     for old in rows(args).values():
         if old.get('state')=='reusable': confirmed(old)
-    planned=c.tasks(args.output,args.names); records=[]
+    jobs=planned(args); records=[]
     for full,module in ((True,'scale100.full_worker'),(False,'scale100.q1_worker')):
-        selected=[t for t in planned if (t['series']=='full' and t['kind']!='baseline')==full
+        selected=[t for t in jobs if (t['series']=='full' and t['kind']!='baseline')==full
                   and (t['series']!='router') and (full or t['series']=='q1' or t['kind']=='baseline')]
-        log=args.output/'logs'/('audit_full.log' if full else 'audit_q1.log')
+        log=args.output/'logs'/('audit_full.log' if full else 'audit_full_baseline.log' if getattr(args,'scope','all')=='full' else 'audit_q1.log')
         try:
             records+=c.worker(module,request(args,action='audit',tasks=selected),full=full,log=log)
         except Exception as error:
             records.extend(dict(t,state='blocked',reason=f'Batch audit failed; inspect {log}: {error}',source_output=None) for t in selected)
-    for task in planned:
+    for task in jobs:
         if task['series']=='router':
             records.append(dict(task,state='needs_fit',reason='100-stock router must be trained on the verified 100-stock cache'))
-    if {r['id'] for r in records}!={r['id'] for r in planned} or len(records)!=len(planned):
+    if {r['id'] for r in records}!={r['id'] for r in jobs} or len(records)!=len(jobs):
         raise ValueError('Audit task coverage is incomplete or duplicated')
     value=dict(implementation_sha=args.sha,cohort_sha256=c.sha256(args.cohort),tasks=records,
                discovered_roots={k:dict(path=v,exists=Path(v).exists()) for k,v in c.old_roots(args.legacy_runs).items()})
@@ -105,8 +109,9 @@ def train(args,series):
     if smoke['implementation_sha']!=args.sha or smoke['inventory_sha256']!=c.sha256(args.output/'inventory.json'):
         raise ValueError('Smoke was run for different code or data')
     state=rows(args); started=time.monotonic(); elapsed=[]
-    planned=[t for t in c.tasks(args.output,args.names) if t['series']==series]
-    for task in planned:
+    jobs=[t for t in planned(args) if t['series']==series]
+    for task in jobs:
+        if getattr(args,'scope','all')=='full' and task['kind']!='mean': price15_report(args,state)
         old=state.get(task['id'])
         if old is None: raise ValueError('Run audit before training')
         if confirmed(old): continue
@@ -125,9 +130,20 @@ def train(args,series):
         except Exception as error:
             c.atomic(state_path(args,task),dict(task,state='failed',reason=str(error)))
             raise
-        remaining=sum(not (t['id'] in state and state[t['id']]['state']=='reusable') for t in planned)
+        remaining=sum(not (t['id'] in state and state[t['id']]['state']=='reusable') for t in jobs)
         print('OK',task['id'],f'wall_seconds={elapsed[-1]:.1f} pending_series={remaining} ETA_seconds={sum(elapsed)/len(elapsed)*remaining:.1f}',flush=True)
         print('STATUS',json.dumps(counts(args),sort_keys=True),flush=True)
+
+
+def price15_report(args,state):
+    """Mandatory barrier after all price fits, also when they were reused on resume."""
+    if getattr(args,'_price15_reported',False): return
+    jobs=[t for t in planned(args) if t['kind']=='mean']
+    if not all(t['id'] in state and confirmed(state[t['id']]) for t in jobs):
+        raise ValueError('Price15 report barrier reached before all price means are verified')
+    from scale100.full_reports import complete
+    complete(args,state,price_only=True)
+    args._price15_reported=True
 
 
 def smoke(args):
@@ -138,13 +154,13 @@ def smoke(args):
         if any(saved[k]!=v for k,v in signature.items()): raise ValueError('Smoke code/data changed')
         if c.sha256(root/'records.json')!=saved['records_sha256']: raise ValueError('Smoke records changed')
         for row in c.read(root/'records.json'): confirmed(row)
-        for name,digest in saved['router_artifacts'].items():
+        for name,digest in saved.get('router_artifacts',{}).items():
             if c.sha256(root/name)!=digest: raise ValueError('Smoke router artifacts changed')
         print('SMOKE_OK already verified'); return
     root.mkdir(exist_ok=True)
     small=c.read(args.cohort); small.update(tickers=['NVDA'],kind='smoke',seeds=[7])
     cohort_file=root/'cohort.json'; c.pin(cohort_file,small)
-    jobs=[t for t in c.tasks(root,['NVDA']) if t.get('seed')==7 and (t['series']=='q1' or
+    jobs=[t for t in c.tasks(root,['NVDA'],getattr(args,'scope','all')) if t.get('seed')==7 and (t['series']=='q1' or
         t['series']=='full' and t['cell'] in ('mean80_l1-5','mean80_uniform','original_baseline'))]
     records=[]; start=time.monotonic()
     for task in jobs:
@@ -153,6 +169,18 @@ def smoke(args):
             full=task['series']=='full' and task['kind']!='baseline',log=root/'logs'/(task['id'].replace('/','__')+'.log'))
         records.append(result)
         print('SMOKE',task['id'],'OK',flush=True)
+    if getattr(args,'scope','all')=='full':
+        c.pin(root/'records.json',records)
+        c.pin(root/'completed.json',dict(signature,records_sha256=c.sha256(root/'records.json'),router_artifacts={}))
+        seconds=time.monotonic()-start
+        pending=sum(r['state']!='reusable' for r in rows(args).values())
+        estimate=dict(scope='full',smoke_model_fits=len(jobs),router_fits=0,needs_full_fits=pending,
+            smoke_seconds=seconds,remaining_seconds_rough_50_epochs=pending*50*seconds/len(jobs),
+            note='Rough one-epoch extrapolation, not a measured 50-epoch pilot; no Q1 or expert cache')
+        c.atomic(root/'estimate.json',estimate)
+        print('SMOKE_OK full mean80 uniform original_baseline; no Q1/cache/router',flush=True)
+        print('ESTIMATE',json.dumps(estimate),flush=True)
+        return
     original=next(r for r in inventory['records'] if r['ticker']=='NVDA')
     c.pin(root/'inventory.json',dict(records=[original]))
     req=request(args,action='cache',records=records,seeds=[7]); req.update(output=str(root),cohort_file=str(cohort_file),names=['NVDA'])
@@ -219,12 +247,15 @@ def routers(args):
 
 def cli(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage',choices=('plan','inventory','audit','smoke','train-full','train-q1','cache','train-router','analyze','queue','status','archive','prepare-missing'))
-    parser.add_argument('--data',type=Path,default=c.DATA); parser.add_argument('--output',type=Path,default=c.OUTPUT)
+    parser.add_argument('stage',choices=('plan','inventory','audit','smoke','train-full','train-q1','cache','train-router','analyze','interim','queue','status','archive','prepare-missing'))
+    parser.add_argument('--scope',choices=('all','full'),default='all')
+    parser.add_argument('--data',type=Path,default=c.DATA); parser.add_argument('--output',type=Path)
     parser.add_argument('--legacy-runs',type=Path,default=c.RUNS); parser.add_argument('--cohort',type=Path,default=c.COHORT)
     parser.add_argument('--resume',action='store_true'); parser.add_argument('--report-name',default='final')
     parser.add_argument('--delivery-sha',default=os.environ.get('DELIVERY_SHA256','local-git-build'))
     args=parser.parse_args(argv); args.names=c.cohort(args.cohort)['tickers']
+    if args.scope=='full' and args.stage in ('train-q1','cache','train-router'): parser.error('Stage excluded from full-only scope')
+    args.output=args.output or (c.FULL_OUTPUT if args.scope=='full' else c.OUTPUT)
     args.output=args.output.resolve(); args.data=args.data.resolve(); args.cohort=args.cohort.resolve()
     if len(Path(args.report_name).parts)!=1 or args.report_name in ('.','..'): parser.error('report-name must be one directory name')
     for root in [args.data,*map(Path,c.old_roots(args.legacy_runs).values())]:
@@ -232,17 +263,25 @@ def cli(argv=None):
             parser.error('Output must be disjoint from data and all original result directories')
     os.environ['FINTEXTS_COHORT_FILE']=str(args.cohort)
     if args.stage=='plan':
-        planned=c.tasks(args.output,args.names)
-        print(json.dumps(dict(tickers=len(args.names),counts=dict(collections.Counter(t['series'] for t in planned)),
-                              total=len(planned),smoke_expert_fits=19,router_fits=18,cohort_sha256=c.sha256(args.cohort)),indent=2)); return
+        jobs=planned(args)
+        print(json.dumps(dict(scope=args.scope,tickers=len(args.names),seeds=list(c.SEEDS),counts=dict(collections.Counter(t['series'] for t in jobs)),
+            kinds=dict(collections.Counter(t['kind'] for t in jobs)),queue_cells=list(c.cells()),total=len(jobs),
+            smoke_expert_fits=3 if args.scope=='full' else 19,router_fits=0 if args.scope=='full' else 18,
+            cohort_sha256=c.sha256(args.cohort)),indent=2)); return
     if args.stage=='status': print(json.dumps(counts(args),sort_keys=True)); return
     args.sha=c.implementation(); args.output.mkdir(parents=True,exist_ok=True)
+    if args.stage=='interim':
+        if args.scope!='full': parser.error('Intermediate report requires --scope full')
+        from scale100.full_reports import interim
+        interim(args,rows(args))
+        return
     with lock(args.output/'.scale100.lock'):
-        configuration=dict(implementation_sha=args.sha,delivery_sha256=args.delivery_sha,cohort_sha256=c.sha256(args.cohort),
-            data=str(args.data),legacy_roots=c.old_roots(args.legacy_runs),settings=c.SETTINGS,model_contract=c.MODEL_CONTRACT,tasks=c.tasks(args.output,args.names),
+        configuration=dict(scope=args.scope,implementation_sha=args.sha,delivery_sha256=args.delivery_sha,cohort_sha256=c.sha256(args.cohort),
+            data=str(args.data),legacy_roots=c.old_roots(args.legacy_runs),settings=c.SETTINGS,model_contract=c.MODEL_CONTRACT,tasks=planned(args),
             source_versions=c.read(c.ROOT/'scale100/source_versions.json'))
         c.pin(args.output/'manifest.json',configuration)
-        stages=['inventory','audit','smoke','train-full','train-q1','cache','train-router','analyze'] if args.stage=='queue' else [args.stage]
+        stages=(['inventory','audit','smoke','train-full','analyze'] if args.scope=='full' else
+                ['inventory','audit','smoke','train-full','train-q1','cache','train-router','analyze']) if args.stage=='queue' else [args.stage]
         for stage in stages:
             c.atomic(args.output/'progress.json',dict(stage=stage,task=None,pid=os.getpid(),started_unix=time.time()))
             print('STAGE',stage,flush=True)
@@ -257,8 +296,12 @@ def cli(argv=None):
             elif stage=='train-router': routers(args)
             elif stage=='analyze':
                 ensure_inventory(args)
-                from scale100.report import analyze
-                analyze(args,rows(args))
+                if args.scope=='full':
+                    from scale100.full_reports import complete
+                    complete(args,rows(args))
+                else:
+                    from scale100.report import analyze
+                    analyze(args,rows(args))
             elif stage=='archive':
                 from scale100.report import archive
                 print(archive(args))
@@ -267,7 +310,7 @@ def cli(argv=None):
                 missing(args)
         c.atomic(args.output/'progress.json',dict(stage='complete' if args.stage=='queue' else 'completed_'+args.stage,
                  task=None,pid=os.getpid(),finished_unix=time.time()))
-        if args.stage=='queue': print('ALL 11118 MAIN SLOTS VERIFIED',flush=True)
+        if args.stage=='queue': print(f'ALL {len(planned(args))} MAIN SLOTS VERIFIED',flush=True)
         print('STATUS',json.dumps(counts(args),sort_keys=True),flush=True)
 
 

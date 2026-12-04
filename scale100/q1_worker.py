@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader
 from scale100 import common as c
 import mean_router_experiment as m
 from forecasting_task import run
-from forecasting_task.mean_router_protocol import evidence, MatchedBaseline, PROTOCOL, assignments
+from forecasting_task.mean_router_protocol import evidence, full_evidence, MatchedBaseline, PROTOCOL, assignments
 from forecasting_task.models.GroupText import build_text_model
 from forecasting_task.data_provider.context_novelty import gate_batch_inputs
 from scale100.predictions import window_dates
@@ -71,7 +71,11 @@ def verify(task,data,sha,epochs=50):
               'matched_original_baseline':True,'num_epoch':epochs,'seed':task['seed'],'code_commit':sha}
     expected.pop('text_temporal_pool',None)
     if any(args.get(k)!=v for k,v in expected.items()): raise ValueError('Full baseline protocol/config differs')
-    proof=evidence(m.datasets(SimpleNamespace(**args),data)); proof['protocol']='full_validation_control'
+    datasets=m.datasets(SimpleNamespace(**args),data)
+    proof=full_evidence(datasets)
+    if 'assignments' in saved['evidence']:
+        # Backward verification of the previous full-baseline metadata format.
+        proof=evidence(datasets); proof['protocol']='full_validation_control'
     if saved['evidence']!=proof or saved['scaler']!=proof['scaler'] or marker['signature']!=saved['signature']:
         raise ValueError('Full baseline data/scaler/signature differs')
     last=torch.load(output/'last_checkpoint.pt',map_location='cpu',weights_only=False)

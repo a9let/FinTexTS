@@ -18,6 +18,30 @@ from forecasting_task.gate_diagnostics import window_dates
 from forecasting_task.data_provider.context_novelty import gate_batch_inputs
 
 
+def inventory(request):
+    """Original full datasets only: no quarter assignments or expert cache."""
+    from forecasting_task.data_provider.context_novelty import get_context_novelty_dataloader
+    from forecasting_task.window_evidence import window_evidence,SPLIT_POLICY
+    from forecasting_task.experiment_evidence import source_data_evidence
+    def datasets(ticker,window):
+        return {flag:get_context_novelty_dataloader(batch_size=32,seq_len=64,label_len=16,pred_len=3,
+            flag=flag,used_col_prefixes=list(c.GROUPS),root_path=request['data'],data_path=ticker+'.parquet',
+            include_calendar_days=True,extended_text_window=window if window>64 else None)[0]
+            for flag in ('train','val','test')}
+    def proof(ds):
+        return dict(split_policy=SPLIT_POLICY,windows={k:window_evidence(v) for k,v in ds.items()},
+            source=source_data_evidence(ds),
+            scaler={k:getattr(ds['train'].scaler,k+'_').tolist() for k in ('mean','scale','var')})
+    result={}
+    for ticker in request['names']:
+        ds=datasets(ticker,40); reference=proof(ds); extended=datasets(ticker,80)
+        if proof(extended)!=reference: raise ValueError('W80 changed original price windows, dates, scaler or targets')
+        if not len(ds['train'])//32: raise ValueError('No original full TRAIN batch')
+        result[ticker]=dict(evidence=reference,extended_text_evidence={s:d.extended_text_evidence() for s,d in extended.items()},
+                            train_batches=len(ds['train'])//32)
+    return result
+
+
 def inspect(output,config,data,sha,ticker,seed,cache,epochs=50,historical=False):
     """Existing strict audit; recover absent diagnostic exports only with persisted evidence."""
     grid=audit.original
@@ -191,5 +215,5 @@ def train(request):
 
 if __name__=='__main__':
     request=c.read(sys.argv[1])
-    result=audit_tasks(request) if request['action']=='audit' else train(request)
+    result={'inventory':inventory,'audit':audit_tasks,'train':train}[request['action']](request)
     c.atomic(sys.argv[2],result)

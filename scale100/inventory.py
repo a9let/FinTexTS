@@ -32,10 +32,12 @@ def frame_check(frame,ticker,expected_rows=None):
 
 
 def run(args):
-    from mean_router_experiment import datasets
-    from forecasting_task.mean_router_protocol import evidence
-    from forecasting_task.mean_router_protocol import BASE_DATASET_SHA256
-    from scale100.common import ROOT,FULL_CODE
+    from scale100.common import ROOT,FULL_CODE,worker
+    full_only=getattr(args,'scope','all')=='full'
+    BASE_DATASET_SHA256='cb25a4d444fbe158fa4338215ef0eefe338448b0ef8284b2d7c0e78151a4758f'
+    if not full_only:
+        from mean_router_experiment import datasets
+        from forecasting_task.mean_router_protocol import evidence
     import hashlib
     for code in (ROOT,FULL_CODE):
         source=(code/'forecasting_task/data_provider/dataset.py').read_bytes().replace(b'\r\n',b'\n')
@@ -51,10 +53,18 @@ def run(args):
         raise ValueError(str(record))
     result=[]
     specification=cohort(args.cohort)
+    if full_only:
+        replay=worker('scale100.full_worker',dict(action='inventory',data=str(args.data),names=names,
+            implementation_sha=args.sha,cohort_file=str(args.cohort)),full=True,log=args.output/'logs/inventory_full.log')
     for ticker in names:
         path=args.data/(ticker+'.parquet'); row=dict(ticker=ticker,status='full',reason='')
         try:
             row.update(frame_check(pd.read_parquet(path),ticker,specification['rows_by_ticker'][ticker]))
+            if full_only:
+                row.update(replay[ticker],parquet_sha256=sha256(path))
+                result.append(row)
+                print(f'INVENTORY {ticker} full',flush=True)
+                continue
             config=SimpleNamespace(seq_len=64,label_len=16,pred_len=3,batch_size=32,used_col_prefixes=list(GROUPS),
                                    data_path=ticker+'.parquet',text_window=40)
             ds=datasets(config,args.data); reference=evidence(ds)

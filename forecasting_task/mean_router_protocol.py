@@ -91,6 +91,13 @@ def evidence(datasets):
     return result
 
 
+def full_evidence(datasets):
+    """Full validation baseline has no quarter/cache prerequisites."""
+    return dict(protocol='full_validation_control',base_sha=BASE_SHA,split_policy=SPLIT_POLICY,
+        windows={name:window_evidence(ds) for name,ds in datasets.items()},source=source_data_evidence(datasets),
+        scaler={name:getattr(datasets['train'].scaler,name+'_').tolist() for name in ('mean','scale','var')})
+
+
 class BaselineDataset(ContextNoveltyDataset):
     """Historical per-dimension mean skips NaNs before filling remaining missing values."""
     def __init__(self, base, include_calendar_days=False, extended_text_window=None):
@@ -149,14 +156,11 @@ def restore_rng(state, generator):
 
 
 def train_selected(runner, args, model, text, optimizer, datasets, loaders, generator, device):
-    """Reuse _run_epoch and the exact original train loader; evaluate Q1 alone."""
+    """Reuse the original TRAIN loader; select Q1 experts or full-validation baseline."""
     root = Path(args.logdir)
     protocol = getattr(args,'selection_protocol',PROTOCOL)
-    proof = evidence(datasets)
-    if protocol=='full_validation_control':
-        proof = {**proof,'protocol':'full_validation_control'}
-    groups, _ = assignments(datasets['val'])
-    selection_indices = groups['expert_selection'] if protocol==PROTOCOL else list(range(len(datasets['val'])))
+    proof = full_evidence(datasets) if protocol=='full_validation_control' else evidence(datasets)
+    selection_indices = assignments(datasets['val'])[0]['expert_selection'] if protocol==PROTOCOL else list(range(len(datasets['val'])))
     selection = DataLoader(Subset(datasets['val'], selection_indices),
                            batch_size=args.batch_size, shuffle=False)
     if not len(loaders['train']):

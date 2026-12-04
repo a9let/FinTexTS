@@ -3,6 +3,8 @@
 set -euo pipefail
 PACKAGE=$(realpath -- "${1:?archive path}")
 EXPECTED=${2:?expected SHA256 printed by local build}
+SCOPE=${SCALE_SCOPE:-all}
+[[ "$SCOPE" == all || "$SCOPE" == full ]] || { echo 'Invalid SCALE_SCOPE'; exit 1; }
 [[ "$EXPECTED" =~ ^[a-fA-F0-9]{64}$ ]] || { echo 'Invalid expected SHA256'; exit 1; }
 ACTUAL=$(sha256sum "$PACKAGE" | cut -d' ' -f1)
 [[ "$ACTUAL" == "$EXPECTED" ]] || { echo 'Delivery checksum mismatch'; exit 1; }
@@ -33,6 +35,9 @@ SHA=$(docker exec -w "$CODE" "$CTR" "$PY" -c 'from scale100.common import implem
 [[ "${SHA:0:12}" == "${PREFIX##*_}" ]] || { echo 'Container contains another build'; exit 1; }
 DATA=/auto/datasets/kondyurin/FinTexTS/minilm_reproduction_v1/fintexts
 OUT=/auto/datasets/kondyurin/FinTexTS/runs/fintexts_week_20261129_scale100_v1
+if [[ "$SCOPE" == full ]]; then
+  OUT=/auto/datasets/kondyurin/FinTexTS/runs/fintexts_scale100_full_v1
+fi
 docker inspect "$CTR" --format '{{json .Mounts}}' | docker exec -i "$CTR" "$PY" -c '
 import json,sys,os
 mounts=json.load(sys.stdin); output=os.path.realpath(sys.argv[1])
@@ -53,7 +58,7 @@ print("RESULTS_WRITE_OK",sys.argv[1])
 docker exec "$CTR" df -h "$DATA" "$OUT" "$CODE"
 docker exec "$CTR" head -n 3 /proc/meminfo
 ENVFILE="$HOME/${PREFIX}.env"
-printf 'export SCALE_CTR=%q SCALE_CODE=%q CODE_COMMIT=%q DELIVERY_SHA256=%q SCALE_OUT=%q SCALE_HOST_CODE=%q\n' \
-  "$CTR" "$CODE" "$SHA" "$EXPECTED" "$OUT" "$HOST_ROOT/code" > "$ENVFILE"
+printf 'export SCALE_CTR=%q SCALE_CODE=%q CODE_COMMIT=%q DELIVERY_SHA256=%q SCALE_OUT=%q SCALE_HOST_CODE=%q SCALE_SCOPE=%q\n' \
+  "$CTR" "$CODE" "$SHA" "$EXPECTED" "$OUT" "$HOST_ROOT/code" "$SCOPE" > "$ENVFILE"
 printf 'DEPLOY_OK\nENVFILE=%s\nCODE_COMMIT=%s\nHOST_CODE=%s\n' "$ENVFILE" "$SHA" "$HOST_ROOT/code"
-docker exec -e CODE_COMMIT="$SHA" -e DELIVERY_SHA256="$EXPECTED" -w "$CODE" "$CTR" "$PY" run_scale100.py plan
+docker exec -e CODE_COMMIT="$SHA" -e DELIVERY_SHA256="$EXPECTED" -w "$CODE" "$CTR" "$PY" run_scale100.py plan --scope "$SCOPE"

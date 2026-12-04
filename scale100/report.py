@@ -210,25 +210,28 @@ def router_report(args,root,rows):
     write(root/'router_intervals.csv',interval_rows)
 
 
-def full_report(args,root,state,rows):
-    names=list(c.cells()); pool15=names[:15]; selected_rows=[]; winners=[]; metric_rows=[]; values={}; provenance=[]
-    scores=np.empty((len(args.names),3,20))
+def full_report(args,root,state,rows,price_only=False):
+    names=list(c.cells())[:15] if price_only else list(c.cells())
+    widths=(('price15',15),) if price_only else (('price15',15),('mean20',20))
+    score_width=15 if price_only else 20
+    pool15=names[:15]; selected_rows=[]; winners=[]; metric_rows=[]; values={}; provenance=[]
+    scores=np.empty((len(args.names),3,score_width))
     # Selection pass uses validation errors only.
     for i,ticker in enumerate(args.names):
         for j,seed in enumerate(c.SEEDS):
             for k,cell in enumerate(names):
                 row=state[f'full/{cell}/{ticker}/seed{seed}']; data=payload(row)
                 val_mse=float((data['val']['predictions']-data['val']['targets']).double().square().mean())
-                if k<20: scores[i,j,k]=val_mse
+                if k<score_width: scores[i,j,k]=val_mse
                 provenance.append(dict(cell=cell,ticker=ticker,seed=seed,source_sha=row['source_sha'],checkpoint_sha256=row['checkpoint_sha256'],
                                        source_output=row['source_output'],verification='full',baseline_kind='reproduced_historical_joint_head' if cell=='original_baseline' else 'original_mean'))
-    policies={pool:selections(scores[:,:,:width]) for pool,width in (('price15',15),('mean20',20))}
+    policies={pool:selections(scores[:,:,:width]) for pool,width in widths}
     c.atomic(root/'full_selection.json',dict(selection='full validation 2022 MSE averaged across all three seeds',
         tie_rule='Exact ties choose canonical expert order; practical metric ties use atol1e-6+rtol1e-4*control',
-        pools=dict(price15=pool15,mean20=names[:20]),choices=policies))
+        pools={pool:names[:width] for pool,width in widths},choices=policies))
     knockout=[]; worst=[]; diagnostics=root/'full_components'; diagnostics.mkdir()
     for i,ticker in enumerate(args.names):
-        for pool,width in (('price15',15),('mean20',20)):
+        for pool,width in widths:
             mean_score=scores[i,:,:width].mean(0); ranking=order(mean_score); choice=int(ranking[0])
             individuals=[int(order(scores[i,j,:width])[0]) for j in range(3)]
             winners.append(dict(pool=pool,ticker=ticker,mean_val_winner=names[choice],
@@ -243,11 +246,11 @@ def full_report(args,root,state,rows):
             data={cell:payload(state[f'full/{cell}/{ticker}/seed{seed}']) for cell in names}
             components_to_save={}
             for split in ('val','test'):
-                reference=data['original_baseline'][split]
+                reference=data['original_baseline' if 'original_baseline' in data else names[0]][split]
                 for value in data.values(): aligned(reference,value[split])
                 forecasts={cell:value[split]['predictions'] for cell,value in data.items()}
                 comps={cell:value[split]['components'] for cell,value in data.items() if cell!='original_baseline'}
-                for pool,width in (('price15',15),('mean20',20)):
+                for pool,width in widths:
                     stack=torch.stack([forecasts[n] for n in names[:width]],1)
                     cstack=torch.stack([comps[n] for n in names[:width]],1)
                     for k,per_ticker in itertools.product((1,2,3),(False,True)):
@@ -260,9 +263,11 @@ def full_report(args,root,state,rows):
                 for method,prediction in forecasts.items():
                     mse,mae=add_rows(rows,'full',method,ticker,seed,split,prediction,reference)
                     for date,value in zip(reference['input_end_dates'],mse): values.setdefault((method,split,ticker,date),[]).append(float(value))
-                    baseline=(forecasts['original_baseline']-reference['targets']).double().square().mean().item()
-                    metric_rows.append(dict(method=method,ticker=ticker,seed=seed,split=split,mse=float(mse.mean()),mae=float(mae.mean()),
-                        denominator='original_baseline',improvement_pct=improvement(float(mse.mean()),baseline)))
+                    metric_row=dict(method=method,ticker=ticker,seed=seed,split=split,mse=float(mse.mean()),mae=float(mae.mean()))
+                    if 'original_baseline' in forecasts:
+                        baseline=(forecasts['original_baseline']-reference['targets']).double().square().mean().item()
+                        metric_row.update(denominator='original_baseline',improvement_pct=improvement(float(mse.mean()),baseline))
+                    metric_rows.append(metric_row)
                     for fraction in (.01,.05):
                         n=max(1,int(np.ceil(len(mse)*fraction))); ranked=np.argsort(-mse,kind='stable')[:n]
                         worst.append(dict(method=method,ticker=ticker,seed=seed,split=split,fraction=fraction,
@@ -280,7 +285,7 @@ def full_report(args,root,state,rows):
     intervals=[]
     main=[f'price15_{kind}_top{k}' for kind,k in itertools.product(('ticker','global'),(1,2,3))]
     main += ['mean80_l'+'-'.join(map(str,l)) for l in c.LAGS]
-    for candidate in main:
+    for candidate in ([] if price_only else main):
         for split,block in itertools.product(('val','test'),(10,20,40)):
             paired={(ticker,date):np.asarray(v)-np.asarray(values['original_baseline',split,ticker,date])
                     for (method,s,ticker,date),v in values.items() if method==candidate and s==split}

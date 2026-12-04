@@ -29,11 +29,11 @@ def build(destination):
             files[item.name]=archive.extractfile(item).read()
     required=('run_scale100.py','run_scale100.sh','server_scale100.sh','deploy_scale100_astra.sh',
               'scale100/sources/full/run_mean_uniform_grid.py','mean_router_experiment.py','router_budget.py',
-              'scale100/official_cohort.json','SCALE100.md')
+              'scale100/official_cohort.json','SCALE100.md','SCALE100_FULL_ONLY.md','scale100/full_reports.py')
     if any(name not in files for name in required): raise ValueError('Delivery is missing an entry point or instructions')
     hashes={name:hashlib.sha256(content).hexdigest() for name,content in sorted(files.items())}
     metadata=dict(implementation_sha=sha,source_versions=json.loads(files['scale100/source_versions.json']),files=hashes,
-                  source_only=True,expected_main_slots=11118,cohort_tickers=100)
+                  source_only=True,expected_main_slots=11118,expected_full_only_slots=6300,cohort_tickers=100)
     info=(json.dumps(metadata,indent=2,sort_keys=True)+'\n').encode()
     files['PACKAGE_BUILD.json']=info
     prefix='FinTexTS_scale100_'+sha[:12]
@@ -58,6 +58,10 @@ def build(destination):
         code=target/prefix/'code'
         result=subprocess.check_output([__import__('sys').executable,'run_scale100.py','plan'],cwd=code,text=True)
         if json.loads(result)['total']!=11118: raise ValueError('Unpacked plan does not contain 11118 slots')
+        result=subprocess.check_output([__import__('sys').executable,'run_scale100.py','plan','--scope','full'],cwd=code,text=True)
+        plan=json.loads(result)
+        if plan['total']!=6300 or plan['kinds']!={'mean':4500,'uniform':1500,'baseline':300}:
+            raise ValueError('Unpacked full-only plan differs')
         subprocess.run([__import__('sys').executable,'-c','from scale100.common import implementation; print(implementation())'],cwd=code,check=True)
     print(json.dumps(dict(path=str(path.resolve()),sha256=digest,implementation_sha=sha,files=len(files),unpacked_cli='passed'),indent=2))
     return path

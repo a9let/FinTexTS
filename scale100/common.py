@@ -13,6 +13,7 @@ COHORT = ROOT/'scale100/official_cohort.json'
 DATA = Path('/auto/datasets/kondyurin/FinTexTS/minilm_reproduction_v1/fintexts')
 RUNS = DATA.parents[1]/'runs'
 OUTPUT = RUNS/'fintexts_week_20261129_scale100_v1'
+FULL_OUTPUT = RUNS/'fintexts_scale100_full_v1'
 OLD_TEN = tuple('AAPL ABBV ABT ACN ADBE ADI AMAT AMD AMGN AMZN'.split())
 GROUPS = ('macro','sector','targetCompany','relatedCompany','filing')
 SEEDS = (7,17,27)
@@ -94,13 +95,15 @@ def cells():
     return result
 
 
-def tasks(output,names):
+def tasks(output,names,scope='all'):
+    if scope not in ('all','full'): raise ValueError('Unknown experiment scope')
     output=Path(output); result=[]
     for cell,config in cells().items():
         for ticker,seed in itertools.product(names,SEEDS):
             result.append(dict(id=f'full/{cell}/{ticker}/seed{seed}',series='full',cell=cell,ticker=ticker,seed=seed,
                 kind='baseline' if cell=='original_baseline' else 'uniform' if cell.endswith('uniform') else 'mean',
                 config=config,output=str(output/'full'/cell/ticker/f'seed{seed}'/'output')))
+    if scope=='full': return result
     for cell,config in list(cells().items())[:15]+[('matched_baseline',mean_config(20))]:
         for ticker,seed in itertools.product(names,SEEDS):
             kind='controls' if cell=='matched_baseline' else 'experts'

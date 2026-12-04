@@ -80,11 +80,13 @@ class Scale100ProtocolTests(unittest.TestCase):
                     verified=verify(task,root,'a'*40,epochs=2)
                     result=replay(verified,root,root/(protocol+'.pt'))
                 self.assertEqual(set(result)-{'source'},{'val'} if task['series']=='q1' else {'val','test'})
-                proof=actual['evidence']; expected=proof['assignments']['expert_selection']['windows']
+                proof=actual['evidence']
                 if task['series']=='q1':
+                    expected=proof['assignments']['expert_selection']['windows']
                     self.assertLess(expected,proof['windows']['val']['windows'])
                     self.assertEqual(actual['args']['expert_selection_period'],['2022-01-01','2022-04-01'])
                 else:
+                    self.assertNotIn('assignments',proof)
                     self.assertEqual(actual['args']['expert_selection_period'],['2022-01-01','2023-01-01'])
                     self.assertEqual(proof['protocol'],'full_validation_control')
             # Audit the five-head expert initialization as well as both joint-head controls.
@@ -116,11 +118,15 @@ from torch.utils.data import DataLoader
 from forecasting_task import run
 from forecasting_task.data_provider.context_novelty import get_context_novelty_dataloader
 from test_mean_lag_extension import toy_data
-from scale100.full_worker import inspect,replay
+from scale100.full_worker import inspect,replay,inventory
 from scale100 import common as c
 import mean_uniform_audit as audit
 with tempfile.TemporaryDirectory() as directory:
     root=Path(directory); toy_data().to_parquet(root/'SYN.parquet',index=False)
+    proof=inventory(dict(data=str(root),names=['SYN']))['SYN']['evidence']
+    assert set(proof['windows'])=={'train','val','test'} and 'assignments' not in proof
+    import sys
+    assert 'forecasting_task.mean_router_protocol' not in sys.modules
     output=root/'mean80_uniform/output'
     def factory(**kwargs):
         ds,_=get_context_novelty_dataloader(**kwargs)
