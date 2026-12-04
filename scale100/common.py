@@ -125,6 +125,8 @@ def old_roots(runs):
 
 
 def worker(module,request,*,full=False,log=None):
+    if implementation()!=request['implementation_sha']:
+        raise ValueError('Worker code differs from the pinned delivery SHA')
     with tempfile.TemporaryDirectory(prefix='scale100_request_') as directory:
         path=Path(directory)/'request.json'; answer=Path(directory)/'answer.json'
         atomic(path,request)

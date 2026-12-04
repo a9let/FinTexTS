@@ -126,7 +126,7 @@ def train(args,series):
             c.atomic(state_path(args,task),dict(task,state='failed',reason=str(error)))
             raise
         remaining=sum(not (t['id'] in state and state[t['id']]['state']=='reusable') for t in planned)
-        print('OK',task['id'],f'pending_series={remaining} ETA_seconds={sum(elapsed)/len(elapsed)*remaining:.1f}',flush=True)
+        print('OK',task['id'],f'wall_seconds={elapsed[-1]:.1f} pending_series={remaining} ETA_seconds={sum(elapsed)/len(elapsed)*remaining:.1f}',flush=True)
         print('STATUS',json.dumps(counts(args),sort_keys=True),flush=True)
 
 
@@ -192,12 +192,29 @@ def cache(args):
 
 def routers(args):
     ensure_inventory(args)
-    for task in [t for t in c.tasks(args.output,args.names) if t['series']=='router']:
+    planned=[t for t in c.tasks(args.output,args.names) if t['series']=='router']
+    known=rows(args); observed=[]
+    for task in planned:
         c.atomic(args.output/'progress.json',dict(stage='train-router',task=task['id'],pid=os.getpid(),started_unix=time.time()))
         print('START',task['id'],flush=True)
-        result=c.worker('scale100.router_ops',request(args,action='fit',task=task),log=args.output/'logs'/(task['id'].replace('/','__')+'.log'))
+        was_completed=(Path(task['output'])/'completed.json').exists()
+        previous=known.get(task['id'],{}); accumulated=previous.get('fit_wall_seconds') or 0.
+        before=time.monotonic()
+        try:
+            result=c.worker('scale100.router_ops',request(args,action='fit',task=task),log=args.output/'logs'/(task['id'].replace('/','__')+'.log'))
+        except Exception as error:
+            c.atomic(state_path(args,task),dict(task,state='failed',reason=str(error),fit_wall_seconds=accumulated+time.monotonic()-before))
+            raise
+        duration=time.monotonic()-before
+        result['fit_wall_seconds']=previous.get('fit_wall_seconds') if was_completed else accumulated+duration
+        result['verification_or_fit_wall_seconds']=duration
+        if not was_completed: observed.append(duration)
         c.atomic(state_path(args,task),result)
-        print('OK',task['id'],flush=True)
+        known[task['id']]=result
+        remaining=sum(not (t['id'] in known and known[t['id']]['state']=='reusable') for t in planned)
+        eta=sum(observed)/len(observed)*remaining if observed else 0.
+        print('OK',task['id'],f'wall_seconds={duration:.1f} pending_router={remaining} ETA_seconds={eta:.1f}',flush=True)
+        print('STATUS',json.dumps(counts(args),sort_keys=True),flush=True)
 
 
 def cli(argv=None):

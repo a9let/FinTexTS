@@ -164,6 +164,37 @@ class Scale100Tests(unittest.TestCase):
         values['XOM','2023-01-04']=[1.,2.,3.]
         with self.assertRaisesRegex(ValueError,'Partial'): block_interval(values,c.cohort()['tickers'],20,draws=20)
 
+    def test_router_failure_status_resume_and_observed_time(self):
+        with tempfile.TemporaryDirectory() as directory,contextlib.redirect_stdout(io.StringIO()):
+            root=Path(directory); args=SimpleNamespace(output=root,data=root/'data',legacy_runs=root/'old',cohort=c.COHORT,
+                names=c.cohort()['tickers'],sha='a'*40,resume=True)
+            task=next(t for t in c.tasks(root,args.names) if t['series']=='router')
+            c.atomic(root/'audit.json',dict(tasks=[dict(task,state='needs_fit',reason='new cohort')]))
+            with patch.object(pipeline,'ensure_inventory'),patch.object(c,'tasks',return_value=[task]):
+                with patch.object(c,'worker',side_effect=RuntimeError('synthetic interruption')):
+                    with self.assertRaises(RuntimeError): pipeline.routers(args)
+                self.assertEqual(pipeline.counts(args)['failed'],1)
+                with patch.object(c,'worker',return_value=dict(task,state='reusable',artifacts={})):
+                    pipeline.routers(args)
+                record=c.read(pipeline.state_path(args,task))
+                self.assertGreaterEqual(record['fit_wall_seconds'],0)
+                self.assertEqual(pipeline.counts(args)['failed'],0)
+                self.assertEqual(pipeline.counts(args)['done'],1)
+
+    def test_worker_rejects_changed_delivery_before_launch(self):
+        with patch.object(c,'implementation',return_value='b'*40):
+            with self.assertRaisesRegex(ValueError,'pinned delivery SHA'):
+                c.worker('scale100.q1_worker',{'implementation_sha':'a'*40})
+
+    def test_majority_in_both_periods_uses_same_stocks(self):
+        from scale100.report import both_period_wins
+        names=c.cohort()['tickers']; pairs=[]
+        for i,ticker in enumerate(names):
+            for split,win in (('val',i<60),('test',i>=40)):
+                pairs.append(dict(protocol='full',candidate='mean80',control='original_baseline',ticker=ticker,
+                                  split=split,period=split,outcome='win' if win else 'loss'))
+        self.assertEqual(both_period_wins(pairs,'mean80',names),20)
+
     def test_full_report_all100_policies_quarters_and_validation_ranking(self):
         import scale100.report as report
         names=c.cohort()['tickers']; state={}

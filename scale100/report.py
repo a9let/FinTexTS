@@ -107,9 +107,12 @@ def router_selections(args,root):
                 selected=min(last['history'],key=lambda r:r['router_validation_mse'])
                 if selected['epoch']!=best['epoch']: raise ValueError('Router best is not earliest Q4 minimum')
                 states[budget,mode,seed]=best
+                timing_path=args.output/'state'/f'router__{budget}__{mode}__seed{seed}.json'
+                timing=c.read(timing_path) if timing_path.exists() else {}
                 fit_rows.append(dict(budget=budget,mode=mode,seed=seed,best_step=best['epoch'],
                     optimizer_steps=last['optimizer_steps'],max_updates=best['signature']['epochs'],patience=best['signature']['patience'],
-                    step0_admitted=budget=='C',q4_mse=best['best']))
+                    step0_admitted=budget=='C',q4_mse=best['best'],fit_wall_seconds=timing.get('fit_wall_seconds'),
+                    last_verification_or_fit_wall_seconds=timing.get('verification_or_fit_wall_seconds')))
             state,proof=b_state(args.output,mode,seed,cache); states['B',mode,seed]=state
             bproof.append(dict(mode=mode,seed=seed,**proof))
     cross=selections(np.stack(per_seed,1))
@@ -289,8 +292,10 @@ def full_report(args,root,state,rows):
     for ticker in args.names:
         means={cell:np.mean([r['mse'] for r in metric_rows if r['ticker']==ticker and r['method']==cell and r['split']=='test']) for cell in pool15}
         observed=sorted(means,key=lambda n:(means[n],pool15.index(n)))
+        individuals={s:min(pool15,key=lambda n:next(r['mse'] for r in metric_rows if r['ticker']==ticker and r['method']==n and r['split']=='test' and r['seed']==s)) for s in c.SEEDS}
         test_ranking.append(dict(ticker=ticker,observed_test_winner=observed[0],diagnostic_only=True,
-            **{f'seed{s}_test_winner':min(pool15,key=lambda n:next(r['mse'] for r in metric_rows if r['ticker']==ticker and r['method']==n and r['split']=='test' and r['seed']==s)) for s in c.SEEDS}))
+            matching_seed_test_winners=sum(v==observed[0] for v in individuals.values()),
+            **{f'seed{s}_test_winner':v for s,v in individuals.items()}))
     for name,table in (('full_metrics',metric_rows),('full_provenance',provenance),('full_seed_ranks',selected_rows),
         ('full_winner_stability',winners),('observed_test_ranking',test_ranking),('full_group_ablation',knockout),
         ('worst_window_error_concentration',worst),('full_intervals',intervals)):
@@ -336,6 +341,12 @@ def comparisons(tickers,names):
                     ties=sum(r['outcome']=='tie' for r in selected))
             summary.append(row)
     return pairs,summary
+
+
+def both_period_wins(pairs,candidate,stocks):
+    lookup={(r['ticker'],r['split']):r['outcome'] for r in pairs if r['protocol']=='full' and r['candidate']==candidate
+            and r['control']=='original_baseline' and r['period'] in ('val','test')}
+    return sum(lookup.get((ticker,'val'))==lookup.get((ticker,'test'))=='win' for ticker in stocks)
 
 
 def data_characteristics(args,root):
@@ -415,13 +426,15 @@ def analyze(args,state):
         'весах router и gate; полный пересчёт изменённого текстового входа не выполнялся. '
         'Веса описывают выбор модели, не причинное влияние новостей. Разности нормализованных OHLC не являются процентными доходностями.',
         '## Mean80 против исходного baseline: победы после усреднения seeds',
-        '| Модель | Когорта | Val wins | Test wins | Всего |','| --- | --- | ---: | ---: | ---: |']
+        '| Модель | Когорта | Val wins | Test wins | В обоих | Всего |','| --- | --- | ---: | ---: | ---: | ---: |']
     for model in [f'mean80_l'+ '-'.join(map(str,l)) for l in c.LAGS]:
         for cohort in ('original10','additional90','all100'):
             selected={r['split']:r for r in relative if r['protocol']=='full' and r['candidate']==model and r['control']=='original_baseline'
                       and r['cohort']==cohort and r['period'] in ('val','test')}
             if set(selected)=={'val','test'}:
-                lines.append(f'| {model} | {cohort} | {selected["val"]["wins"]} | {selected["test"]["wins"]} | {selected["val"]["expected"]} |')
+                stocks=[n for n in args.names if cohort=='all100' or (n in c.OLD_TEN)==(cohort=='original10')]
+                both=both_period_wins(pairs,model,stocks)
+                lines.append(f'| {model} | {cohort} | {selected["val"]["wins"]} | {selected["test"]["wins"]} | {both} | {selected["val"]["expected"]} |')
     lines+=['','## Свой top-k и router сверх fixed',
         '| Протокол | Кандидат | Контроль | Когорта | Test improvement % | Wins |',
         '| --- | --- | --- | --- | ---: | ---: |']
