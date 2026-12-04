@@ -87,6 +87,24 @@ class Scale100ProtocolTests(unittest.TestCase):
                 else:
                     self.assertEqual(actual['args']['expert_selection_period'],['2022-01-01','2023-01-01'])
                     self.assertEqual(proof['protocol'],'full_validation_control')
+            # Audit the five-head expert initialization as well as both joint-head controls.
+            output=root/'q1_expert/output'
+            flags=['--model_type','FiLM','--text_family','mean_price_grid','--text_window','20',
+                '--selection_protocol','temporally_separated','--root_path',str(root),'--data_path','SYN.parquet',
+                '--logdir',str(output),'--code_commit','a'*40,'--num_epoch','1','--patience','10']
+            with (patch.object(run,'FiLM',TinyPrice),patch('torch.cuda.is_available',return_value=False),
+                  patch('forecasting_task.data_provider.context_novelty.get_context_novelty_dataloader',side_effect=factory),
+                  contextlib.redirect_stdout(io.StringIO())):
+                run.main(flags)
+            task=dict(id='expert',series='q1',kind='experts',cell='mean20_l1-5',backbone='FiLM',ticker='SYN',seed=7,
+                      config=c.mean_config(20),output=str(output))
+            with patch.object(run,'FiLM',TinyPrice):
+                verified=verify(task,root,'a'*40,epochs=1)
+                saved=torch.load(output/'best_checkpoint.pt',weights_only=False)
+                saved['args']['common_initialization']['heads_sha256']='0'*64
+                from scale100.q1_worker import training_proof
+                with self.assertRaisesRegex(ValueError,'initialization differs'):
+                    training_proof(saved,torch.load(output/'last_checkpoint.pt',weights_only=False),task,root)
 
     def test_preserved_full_worker_recovers_csv_without_training_or_source_changes(self):
         script=r'''

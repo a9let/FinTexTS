@@ -18,6 +18,34 @@ from forecasting_task.data_provider.context_novelty import gate_batch_inputs
 from scale100.predictions import window_dates
 
 
+def training_proof(saved,last,task,data):
+    args=SimpleNamespace(**saved['args'])
+    if args.used_col_prefixes!=list(c.GROUPS): raise ValueError('Saved group order differs')
+    if last.get('scheduler_state_dict','missing') is not None or saved.get('scheduler_state_dict','missing') is not None:
+        raise ValueError('Expert protocol has no scheduler')
+    ds=m.datasets(args,data)
+    history=last['history']
+    if [r['epoch'] for r in history]!=list(range(1,last['epoch']+1)): raise ValueError('Expert history is incomplete')
+    orders,generator=m.grid.replay_orders(len(ds['train']),32,task['seed'],last['epoch'],last['epoch'])
+    if orders!=[r['train_batch_order'] for r in history] or not torch.equal(generator,last['rng']['generator']):
+        raise ValueError('Expert TRAIN order/generator replay differs')
+    if not {'torch','cuda','python','numpy','generator'}.issubset(last['rng']): raise ValueError('Incomplete resume RNG state')
+    if any(group['lr']!=.001 or group.get('weight_decay',0)!=0 for group in last['optimizer_state_dict']['param_groups']):
+        raise ValueError('Expert Adam settings differ')
+    from forecasting_task.models import FiLM
+    previous=FiLM.device; FiLM.device=torch.device('cpu')
+    try:
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(task['seed']); model=run.FiLM(args)
+            baseline=task['kind'] in ('controls','baseline')
+            text=MatchedBaseline(3) if baseline else build_text_model(args.text_model_config,args.group_weight_mode)
+            initial=(dict(film_sha256=m.state_fingerprint(model),joint_head_sha256=m.state_fingerprint(text)) if baseline
+                     else m.grid.common_initialization(model,text))
+            if initial!=saved['args']['common_initialization']:
+                raise ValueError('Seeded common FiLM/text head/gate initialization differs')
+    finally: FiLM.device=previous
+
+
 def verify(task,data,sha,epochs=50):
     output=Path(task['output']); baseline=task['series']=='full'
     if not baseline:
@@ -27,22 +55,7 @@ def verify(task,data,sha,epochs=50):
         last=torch.load(output/'last_checkpoint.pt',map_location='cpu',weights_only=False)
         if yaml.safe_load((output/'args.yaml').read_text(encoding='utf-8'))!=saved['args']:
             raise ValueError('Q1 args/checkpoint differ')
-        if last.get('scheduler_state_dict','missing') is not None or saved.get('scheduler_state_dict','missing') is not None:
-            raise ValueError('Q1 experts have no scheduler')
-        args=SimpleNamespace(**saved['args']); ds=m.datasets(args,data)
-        orders,generator=m.grid.replay_orders(len(ds['train']),32,task['seed'],last['epoch'],last['epoch'])
-        if orders!=result['train_batch_orders'] or not torch.equal(generator,last['rng']['generator']):
-            raise ValueError('Q1 TRAIN order/generator replay differs')
-        if any(group['lr']!=.001 or group.get('weight_decay',0)!=0 for group in last['optimizer_state_dict']['param_groups']):
-            raise ValueError('Q1 Adam settings differ')
-        from forecasting_task.models import FiLM
-        previous=FiLM.device; FiLM.device=torch.device('cpu')
-        try:
-            with torch.random.fork_rng(devices=[]):
-                torch.manual_seed(task['seed']); model=run.FiLM(args)
-                if m.state_fingerprint(model)!=result['initial']['film_sha256']:
-                    raise ValueError('Q1 FiLM seeded initialization differs')
-        finally: FiLM.device=previous
+        training_proof(saved,last,task,data)
         return result
     marker=c.read(output/'completed.json')
     names={'best_checkpoint.pt','last_checkpoint.pt','summary.json','history.jsonl','args.yaml'}
@@ -66,6 +79,7 @@ def verify(task,data,sha,epochs=50):
     if (selected['epoch']!=saved['epoch'] or selected['expert_selection_mse']!=saved['best_mse']
             or (last['epoch']!=epochs and last['patience_counter']<10)):
         raise ValueError('Full baseline validation checkpoint or completion differs')
+    training_proof(saved,last,task,data)
     return dict(task,checkpoint=str(output/'best_checkpoint.pt'),checkpoint_sha256=c.sha256(output/'best_checkpoint.pt'),
                 source_sha=sha,evidence=proof,initial=args['common_initialization'],q1_mse=None,
                 train_batch_orders=[row['train_batch_order'] for row in last['history']])
