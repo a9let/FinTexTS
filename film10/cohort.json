@@ -1,0 +1,1 @@
+{"tickers":["AAPL","ABBV","ABT","ACN","ADBE","ADI","AMAT","AMD","AMGN","AMZN"],"seeds":[7,17,27],"model_type":"FiLM","groups":["macro","sector","targetCompany","relatedCompany","filing"]}

@@ -1,0 +1,43 @@
+{
+  "base_sha": "951b87dad96848b73ed93b3e40ae46c22f924a90",
+  "historical_baseline_sha": "db35a2dde547422b63a53c47a34a607a88ae18e3",
+  "mean_uniform_sha": "c7e40d790c6480e982af5dc4f35d93188b8a994a",
+  "specification_sha256": "26093b1eb8d1af6ec62f315f42545697ab372bd3d8761d31dc97530eb800ec97",
+  "unchanged_files": {
+    "forecasting_task/run.py": "ca8ca122bf2e3a46185322059deab9e9344b1cd013169953c47e74aa2f434fde",
+    "forecasting_task/models/FiLM.py": "58e5efd99c96d6267c18c53ff75ca6b4d73652a3b44a73dc2ea3a7e9797b9720",
+    "forecasting_task/data_provider/dataset.py": "cb25a4d444fbe158fa4338215ef0eefe338448b0ef8284b2d7c0e78151a4758f",
+    "forecasting_task/data_provider/context_novelty.py": "b2fb62f623de670775a5397112a385022ecd6b9302a54aa337ac1bd0c8e35f0d",
+    "forecasting_task/mean_router_protocol.py": "20b74d463f112e8b3c944b28db92be43f6022dcb945b1a8319a6c4fa2522e5cb",
+    "forecasting_task/models/GroupText.py": "5096e1a049c6c404f81b4429eea6c73f877bc3a15ef8087f92d2652cb1419084",
+    "forecasting_task/window_evidence.py": "d68a23a99ff27dbe0b3ed5fce21b69f83230c6c62adf5bb95593a4949f3f9a52",
+    "forecasting_task/experiment_evidence.py": "9427216ed78eaeb280726a5b493413998ef44b5755a66c076dd3125747e6df67",
+    "forecasting_task/layers/AutoCorrelation.py": "8a6614aa3c0b179f15f4f1b25fccb0fc230091b7e5c257386f2fa8aeae7b5d17",
+    "forecasting_task/layers/Autoformer_EncDec.py": "48745b4bb647355e9845792a855df9c59fd7df7fcc664c765351fec390c4073e",
+    "forecasting_task/layers/Conv_Blocks.py": "8ea9433d885d00f0d3c9beed0289f2c2fdb8715c63393f676ba5c304ecd5948f",
+    "forecasting_task/layers/Crossformer_EncDec.py": "ee2cc5c8d3a44f4de67ce986e6b442488826a20fa4d8f87991941a75587936a1",
+    "forecasting_task/layers/ETSformer_EncDec.py": "d3e01aaaa1431aa8cb0188efa78c38f49489ca10941b4d27a03702fdd69b9df3",
+    "forecasting_task/layers/Embed.py": "17e7c3577324c41a0da427a199c955b782fde905aabb1f7cbc3c4e15ebd4ae35",
+    "forecasting_task/layers/FourierCorrelation.py": "ef3c6b6783644ec0d573be2836e70cb6077b47f349c8f3a30aea01f231df64d4",
+    "forecasting_task/layers/MultiWaveletCorrelation.py": "cf0b8faf45a1b7fab4a3c1c521623c0762e2f9d7375b20ba9a9acd2142747342",
+    "forecasting_task/layers/Pyraformer_EncDec.py": "ab92396677a9ad2e49c7bf171e15c96108d388b8898d29ee520d18dfe0bd5306",
+    "forecasting_task/layers/SelfAttention_Family.py": "7187773c0ac108eed0c52f921532b70fa0d1ec29801de81e2ad1481e8e2eafd5",
+    "forecasting_task/layers/StandardNorm.py": "3f690dc5fc0e395d4f1ffe6396717548d18bd04f4518258308bbe5f392703f5f",
+    "forecasting_task/layers/Transformer_EncDec.py": "7b26f4459735c341f161011f6bc24b9deb8ecc3bcf61e4f15431998272a44fb4",
+    "forecasting_task/layers/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "source_hash_encoding": "source bytes with CRLF normalized to LF; identical across Windows/Linux/git archive",
+  "source_reference": "https://arxiv.org/html/2603.19286v1#S3.SS4.SSS1",
+  "adaptation": "S_N2P = CrossAtt(N,P,P), five latest MiniLM queries and price suffix, external to FiLM; not full Liao model",
+  "confirmed": {
+    "original_baseline": "BaselineDataset coordinate-wise NaN-aware mean before zero fill; MatchedBaseline one Linear(384,3)",
+    "grouped": "five independent Linear(384,3), weight multiplies entire output including bias",
+    "scaler": "StandardScaler fitted on TRAIN only; unchanged Dataset_Custom",
+    "split": "filter 2019-01-01 <= date < 2023-12-19; TRAIN <2022; validation 2022; test 2023; original seq_len overlaps",
+    "borders": "start=[0,num_train-seq_len,len(frame)-num_test-seq_len]; stop=[num_train,num_train+num_val,len(frame)]",
+    "sampler": "TRAIN shuffle=True/drop_last=True; eval shuffle=False/drop_last=False; num_workers=1",
+    "optimizer": "Adam lr=0.001 weight_decay=0; no scheduler; validation and diagnostic test every epoch",
+    "budget": "new experiment explicitly 50 epochs/patience10, not historical default10/5"
+  },
+  "optional_history_documents": "Named weekly PDF/XLSX/journal files not found in Downloads root; implementation uses the full supplied specification and pinned code; no historical metric is claimed reproduced"
+}

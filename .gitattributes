@@ -3,3 +3,7 @@ scale100/sources/full/** -text whitespace=-blank-at-eol,-blank-at-eof
 /run_scale100.sh text eol=lf
 /server_scale100.sh text eol=lf
 /deploy_scale100_astra.sh text eol=lf
+/deploy_film10_astra.sh text eol=lf
+/server_film10.sh text eol=lf
+/film10_suite_astra.sh text eol=lf
+/film10/cohort.json text eol=lf
