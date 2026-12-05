@@ -10,6 +10,7 @@ source "$ENVFILE"
 ENV=(-e "CODE_COMMIT=$CODE_COMMIT" -e "CUDA_VISIBLE_DEVICES=$GPU" -e CUDA_DEVICE_ORDER=PCI_BUS_ID
      -e "PYTHONPATH=$FILM10_CODE:$FILM10_CODE/forecasting_task" -e OMP_NUM_THREADS=2 -e MKL_NUM_THREADS=2
      -e "FINTEXTS_COHORT_FILE=$FILM10_CODE/film10/cohort.json")
+if [[ -n "${FILM10_PACKAGE_SHA256:-}" ]]; then ENV+=(-e "FILM10_PACKAGE_SHA256=$FILM10_PACKAGE_SHA256"); fi
 if [[ "$ACTION" == tail ]]; then
   docker exec "$FILM10_CTR" bash -c 'f=$(ls -1t "$1"/logs/queue_"$2"_*.log 2>/dev/null | head -n1); test -n "$f"; exec tail -n80 -F "$f"' _ "$FILM10_RESULTS" "$FILM10_SERIES"
   exit

@@ -45,8 +45,8 @@ for SERIES in baseline gate head; do
   DIGEST=$(docker exec -e "PYTHONPATH=$CODE:$CODE/forecasting_task" -w "$CODE" "$CTR" "$PY" -c 'import json,hashlib; from film10.common import computation_hashes; print(hashlib.sha256(json.dumps(computation_hashes(),sort_keys=True).encode()).hexdigest())')
   if [[ -z "$COMMON" ]]; then COMMON=$DIGEST; else [[ "$COMMON" == "$DIGEST" ]] || { echo 'Shared mathematical/training sources differ'; exit 1; }; fi
   ENVFILE="$HOME/$NAME.env"
-  printf 'export FILM10_CTR=%q FILM10_CODE=%q FILM10_HOST_CODE=%q CODE_COMMIT=%q FILM10_RESULTS=%q FILM10_DATA=%q FILM10_SERIES=%q\n' \
-    "$CTR" "$CODE" "$HOST_CODE" "$SHA" "$RESULTS" "$DATA" "$SERIES" > "$ENVFILE"
+  printf 'export FILM10_CTR=%q FILM10_CODE=%q FILM10_HOST_CODE=%q CODE_COMMIT=%q FILM10_RESULTS=%q FILM10_DATA=%q FILM10_SERIES=%q FILM10_PACKAGE_SHA256=%q\n' \
+    "$CTR" "$CODE" "$HOST_CODE" "$SHA" "$RESULTS" "$DATA" "$SERIES" '' > "$ENVFILE"
   echo "DEPLOY_OK $SERIES SHA=$SHA ENV=$ENVFILE SHARED_CODE=$DIGEST"
   docker exec -e CODE_COMMIT="$SHA" -e "PYTHONPATH=$CODE:$CODE/forecasting_task" -w "$CODE" "$CTR" "$PY" run_film10.py plan
 done
