@@ -304,8 +304,10 @@ FILM10_BUILD.json с полным SHA и хэшами всех source-файло
 
 ```powershell
 $Server='kondyurin@astra'
+$Delivery='C:\project_fin\FinTexTS\worktrees\film10-baseline-shuffle\dist\CURRENT_DELIVERY_FOLDER'
+# Use the exact folder containing your final film10_delivery.json, not all dist folders.
 ssh $Server 'mkdir -p ~/film10_uploads'
-scp .\dist\film10_*\*.tar.gz .\dist\film10_*\*.tar.gz.sha256 "${Server}:~/film10_uploads/"
+Get-ChildItem -LiteralPath $Delivery -File | Where-Object { $_.Name -match '\.tar\.gz(\.sha256)?$' } | ForEach-Object { scp $_.FullName "${Server}:~/film10_uploads/" }
 ```
 
 На astra проверьте каждый SHA256 по film10_delivery.json/переданному ответу до распаковки.
@@ -315,7 +317,8 @@ scp .\dist\film10_*\*.tar.gz .\dist\film10_*\*.tar.gz.sha256 "${Server}:~/film10
 cd ~/film10_uploads
 NAME='FiLM10_SERIES_SHA12'
 SHA='FULL_SHA_FROM_RELEASE'
-sha256sum -c "$NAME.tar.gz.sha256"
+EXPECTED='ARCHIVE_SHA256_FROM_RELEASE'
+printf '%s  %s\n' "$EXPECTED" "$NAME.tar.gz" | sha256sum -c -
 mkdir -p "$HOME/film10_archive_code"
 tar -xzf "$NAME.tar.gz" -C "$HOME/film10_archive_code"
 HOST_CODE="$HOME/film10_archive_code/$NAME"
@@ -325,10 +328,10 @@ CTR=kondyurin-fintexts-compare
 docker exec "$CTR" test ! -e "$CODE"
 docker exec "$CTR" mkdir -p "$CODE"
 docker cp "$HOST_CODE/." "$CTR:$CODE"
-printf 'export FILM10_CTR=%q FILM10_CODE=%q FILM10_HOST_CODE=%q CODE_COMMIT=%q FILM10_RESULTS=%q FILM10_DATA=%q FILM10_SERIES=%q\n' \
+printf 'export FILM10_CTR=%q FILM10_CODE=%q FILM10_HOST_CODE=%q CODE_COMMIT=%q FILM10_RESULTS=%q FILM10_DATA=%q FILM10_SERIES=%q FILM10_PACKAGE_SHA256=%q\n' \
   "$CTR" "$CODE" "$HOST_CODE" "$SHA" \
   /auto/datasets/kondyurin/FinTexTS/runs/film10_news_price_attention_v1 \
-  /auto/datasets/kondyurin/FinTexTS/minilm_reproduction_v1/fintexts 'SERIES' > "$HOME/$NAME.env"
+  /auto/datasets/kondyurin/FinTexTS/minilm_reproduction_v1/fintexts 'SERIES' "$EXPECTED" > "$HOME/$NAME.env"
 ```
 
 После трёх установок используйте те же suite check/start/resume/analyze с их ENV.

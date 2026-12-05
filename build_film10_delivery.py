@@ -144,6 +144,15 @@ bash "$SUITE" resume "$BENV" "$GENV" "$HENV" "$GPU"
 ```
 
 See FILM10_RUNBOOK.md for independent branch commands, optional controls and archive transfer without GitHub.
+
+Optional archive transfer in PowerShell (only this final delivery folder):
+
+```powershell
+$Server='kondyurin@astra'
+$Delivery='{destination.resolve()}'
+ssh $Server 'mkdir -p ~/film10_uploads'
+Get-ChildItem -LiteralPath $Delivery -File | Where-Object {{ $_.Name -match '\\.tar\\.gz(\\.sha256)?$' }} | ForEach-Object {{ scp $_.FullName "${{Server}}:~/film10_uploads/" }}
+```
 '''
     (destination/'RELEASE_COMMANDS.md').write_text(text,encoding='utf-8')
 
